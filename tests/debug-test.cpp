@@ -45,7 +45,18 @@ TEST_CASE("getCallStackFast", "[debug]")
 	}
 }
 
-#if (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_CPU_X86 && BX_ARCH_64BIT
+TEST_CASE("getCallStackExact", "[debug]")
+{
+	uintptr_t stack[32];
+	const uint32_t num = bx::getCallStackExact(0, BX_COUNTOF(stack), stack);
+
+	if constexpr (BX_ENABLED(BX_PLATFORM_ANDROID || BX_PLATFORM_WINDOWS) )
+	{
+		REQUIRE(0 < num);
+	}
+}
+
+#if (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
 struct BadFramePointer
 {
 	const uintptr_t* frame;
@@ -108,7 +119,7 @@ TEST_CASE("getCallStackFast bad frame pointer", "[debug]")
 		REQUIRE(bfp.num <= BX_COUNTOF(bfp.stack) );
 	}
 }
-#endif // (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_CPU_X86 && BX_ARCH_64BIT
+#endif // (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
 
 static int32_t errorContextText(const bx::Error& _error, char* _out, int32_t _max)
 {
