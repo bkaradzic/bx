@@ -38,12 +38,16 @@
 #endif // BX_CONFIG_CALLSTACK_USE_EXECINFO
 
 #ifndef BX_CONFIG_CALLSTACK_USE_UNWIND
-#	if defined(_UNWIND_H) || defined(__UNWIND_H__)
+#	if (BX_PLATFORM_ANDROID && !BX_CRT_NONE) || defined(_UNWIND_H) || defined(__UNWIND_H__)
 #		define BX_CONFIG_CALLSTACK_USE_UNWIND 1
 #	else
 #		define BX_CONFIG_CALLSTACK_USE_UNWIND 0
 #	endif // defined...
 #endif // BX_CONFIG_CALLSTACK_USE_UNWIND
+
+#if BX_PLATFORM_ANDROID && BX_CONFIG_CALLSTACK_USE_UNWIND
+#	include <unwind.h>   // _Unwind_Backtrace
+#endif // BX_PLATFORM_ANDROID && BX_CONFIG_CALLSTACK_USE_UNWIND
 
 #ifndef BX_CONFIG_CALLSTACK_USE_LIB_BACKTRACE
 #	define BX_CONFIG_CALLSTACK_USE_LIB_BACKTRACE 0
@@ -701,7 +705,10 @@ namespace bx
 
 	BX_NO_INLINE uint32_t getCallStackFast(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
 	{
-#if BX_PLATFORM_LINUX || BX_PLATFORM_OSX
+#if BX_PLATFORM_ANDROID
+		// Callers may be built without frame pointers.
+		return getCallStackUnwind(_skip + 1 /* skip self */, _max, _outStack);
+#elif BX_PLATFORM_LINUX || BX_PLATFORM_OSX
 		return getCallStackSystemVAbi(_skip + 1 /* skip self */, _max, _outStack);
 #elif BX_PLATFORM_WINDOWS
 		return getCallStackWinAbi(_skip + 1 /* skip self */, _max, _outStack);

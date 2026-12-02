@@ -4,6 +4,7 @@
  */
 
 #include "test.h"
+#include <bx/blk.h>
 #include <bx/debug.h>
 #include <bx/error.h>
 #include <bx/readerwriter.h>
@@ -44,6 +45,31 @@ TEST_CASE("getCallStackFast", "[debug]")
 		REQUIRE(0 < num);
 	}
 }
+
+#if BX_PLATFORM_ANDROID && BX_CPU_ARM && BX_ARCH_64BIT && BX_CONFIG_MEMORY_TRACKING
+static int32_t trackAllocationOnThread(bx::Thread* _thread, void* _userData)
+{
+	BX_UNUSED(_thread, _userData);
+	void* memory = bx::allocPtr(bx::getDefaultAllocatorBlk(), 64);
+	if (NULL == memory)
+	{
+		return 1;
+	}
+
+	bx::freePtr(memory);
+
+	uintptr_t stack[32];
+	return 0 < bx::getCallStackFast(0, BX_COUNTOF(stack), stack) ? 0 : 2;
+}
+
+TEST_CASE("getCallStackFast during Android allocation tracking", "[debug]")
+{
+	bx::Thread thread;
+	REQUIRE(thread.init(trackAllocationOnThread) );
+	thread.shutdown();
+	REQUIRE(0 == thread.getExitCode() );
+}
+#endif // BX_PLATFORM_ANDROID && BX_CPU_ARM && BX_ARCH_64BIT && BX_CONFIG_MEMORY_TRACKING
 
 #if (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_CPU_X86 && BX_ARCH_64BIT
 struct BadFramePointer
