@@ -27,6 +27,9 @@
 #		include <sys/sysctl.h> // sysctl
 #		include <unistd.h>     // getpid
 #	endif // BX_PLATFORM_OSX
+#elif BX_PLATFORM_ANDROID
+#	include <unwind.h>   // _Unwind_Backtrace
+#	include <pthread.h>  // pthread_getattr_np
 #endif // BX_PLATFORM_*
 
 #ifndef BX_CONFIG_CALLSTACK_USE_EXECINFO
@@ -38,7 +41,7 @@
 #endif // BX_CONFIG_CALLSTACK_USE_EXECINFO
 
 #ifndef BX_CONFIG_CALLSTACK_USE_UNWIND
-#	if defined(_UNWIND_H) || defined(__UNWIND_H__)
+#	if defined(_UNWIND_H) || defined(__UNWIND_H__) || defined(__CLANG_UNWIND_H)
 #		define BX_CONFIG_CALLSTACK_USE_UNWIND 1
 #	else
 #		define BX_CONFIG_CALLSTACK_USE_UNWIND 0
@@ -417,7 +420,7 @@ namespace bx
 #endif // BX_CONFIG_CALLSTACK_USE_EXECINFO
 	}
 
-#if (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+#if (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
 	struct StackBounds
 	{
 		uintptr_t low;
@@ -433,7 +436,7 @@ namespace bx
 		{
 			s_valid = true;
 
-#	if BX_PLATFORM_LINUX
+#	if BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX
 			pthread_attr_t attr;
 			if (0 == pthread_getattr_np(pthread_self(), &attr) )
 			{
@@ -451,12 +454,12 @@ namespace bx
 			const pthread_t self = pthread_self();
 			s_bounds.high = uintptr_t(pthread_get_stackaddr_np(self) );
 			s_bounds.low  = s_bounds.high - pthread_get_stacksize_np(self);
-#	endif // BX_PLATFORM_LINUX
+#	endif // BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX
 		}
 
 		return s_bounds;
 	}
-#endif // (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+#endif // (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
 
 	inline const uintptr_t* nextStackFrame(const uintptr_t* _stackFrame, uintptr_t _stackHigh)
 	{
@@ -482,7 +485,7 @@ namespace bx
 
 	BX_NO_INLINE uint32_t getCallStackSystemVAbi(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
 	{
-#if (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+#if (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
 		const StackBounds bounds = getThreadStackBounds();
 		const uintptr_t* stackFrame = (const uintptr_t*)BX_STACK_FRAME_ADDRESS();
 
@@ -518,7 +521,7 @@ namespace bx
 #else
 		BX_UNUSED(_skip, _max, _outStack);
 		return 0;
-#endif // (BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+#endif // (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
 	}
 
 	BX_NO_INLINE uint32_t getCallStackGccBuiltin(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
@@ -701,7 +704,7 @@ namespace bx
 
 	BX_NO_INLINE uint32_t getCallStackFast(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
 	{
-#if BX_PLATFORM_LINUX || BX_PLATFORM_OSX
+#if BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX
 		return getCallStackSystemVAbi(_skip + 1 /* skip self */, _max, _outStack);
 #elif BX_PLATFORM_WINDOWS
 		return getCallStackWinAbi(_skip + 1 /* skip self */, _max, _outStack);
@@ -717,7 +720,7 @@ namespace bx
 
 	BX_NO_INLINE uint32_t getCallStackExact(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
 	{
-#if BX_PLATFORM_LINUX
+#if BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX
 		return getCallStackUnwind(_skip + 1 /* skip self */, _max, _outStack);
 #elif BX_PLATFORM_OSX
 		return getCallStackExecInfoBacktrace(_skip + 1 /* skip self */, _max, _outStack);
