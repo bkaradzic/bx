@@ -193,4 +193,29 @@ TEST_CASE("FilePath special", "[filepath]")
 		bx::StringView sv(tmp);
 		DBG("%S", &sv);
 	}
+
+	{
+		bx::FilePath tmp(bx::Dir::Downloads);
+		bx::StringView sv(tmp);
+		DBG("%S", &sv);
+
+		if (BX_ENABLED(BX_PLATFORM_WINDOWS || BX_PLATFORM_OSX) )
+		{
+			REQUIRE(!tmp.isEmpty() );
+			REQUIRE(tmp.isAbsolute() );
+		}
+	}
+
+	for (bx::Dir::Enum dir : { bx::Dir::Config, bx::Dir::Data, bx::Dir::Cache })
+	{
+		bx::FilePath tmp(dir);
+		bx::StringView sv(tmp);
+		DBG("%S", &sv);
+
+		if (BX_ENABLED(BX_PLATFORM_WINDOWS || BX_PLATFORM_OSX || BX_PLATFORM_LINUX) )
+		{
+			REQUIRE(!tmp.isEmpty() );
+			REQUIRE(tmp.isAbsolute() );
+		}
+	}
 }

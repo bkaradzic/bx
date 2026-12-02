@@ -19,6 +19,17 @@
 extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void* _module, wchar_t* _outFilePath, unsigned long _size);
 #endif
 extern "C" __declspec(dllimport) unsigned long __stdcall GetTempPathW(unsigned long _max, wchar_t* _outFilePath);
+
+struct BxKnownFolderId
+{
+	uint32_t data1;
+	uint16_t data2;
+	uint16_t data3;
+	uint8_t  data4[8];
+};
+
+typedef long (__stdcall* PFN_SHGetKnownFolderPath)(const BxKnownFolderId& _id, unsigned long _flags, void* _token, wchar_t** _outPath);
+typedef void (__stdcall* PFN_CoTaskMemFree)(void* _ptr);
 #elif BX_PLATFORM_OSX
 extern "C" int _NSGetExecutablePath(char* _buf, uint32_t* _bufSize);
 #endif // BX_PLATFORM_*
@@ -293,6 +304,249 @@ namespace bx
 #endif // BX_PLATFORM_*
 	}
 
+	[[maybe_unused]] static bool pathCopy(char* _out, uint32_t* _inOutSize, const FilePath& _path)
+	{
+		const StringView path(_path);
+
+		if (path.getLength() >= int32_t(*_inOutSize) )
+		{
+			return false;
+		}
+
+		strCopy(_out, int32_t(*_inOutSize), path);
+		*_inOutSize = uint32_t(path.getLength() );
+		return true;
+	}
+
+#if BX_PLATFORM_WINDOWS
+	static bool getKnownFolderPath(const BxKnownFolderId& _id, char* _out, uint32_t* _inOutSize)
+	{
+		void* shell32 = dlopen("shell32.dll");
+		void* ole32   = dlopen("ole32.dll");
+
+		const PFN_SHGetKnownFolderPath getKnownFolder = NULL != shell32 ? dlsym<PFN_SHGetKnownFolderPath>(shell32, "SHGetKnownFolderPath") : NULL;
+		const PFN_CoTaskMemFree        coTaskMemFree  = NULL != ole32   ? dlsym<PFN_CoTaskMemFree>(ole32, "CoTaskMemFree")              : NULL;
+
+		bool ok = false;
+
+		if (true
+		&&  NULL != getKnownFolder
+		&&  NULL != coTaskMemFree
+		   )
+		{
+			wchar_t* path = NULL;
+
+			if (0 <= getKnownFolder(_id, 0, NULL, &path) )
+			{
+				const int32_t num = fromUtf16(_out, int32_t(*_inOutSize), (const uint16_t*)path);
+				*_inOutSize = 0 != num ? num-1 : 0;
+				ok = 0 != num;
+			}
+
+			coTaskMemFree(path);
+		}
+
+		if (NULL != ole32)
+		{
+			dlclose(ole32);
+		}
+
+		if (NULL != shell32)
+		{
+			dlclose(shell32);
+		}
+
+		return ok;
+	}
+#endif // BX_PLATFORM_WINDOWS
+
+#if BX_PLATFORM_OSX
+	static bool getHomeRelativePath(const StringView& _relative, char* _out, uint32_t* _inOutSize)
+	{
+		uint32_t len = *_inOutSize;
+
+		if (!getHomePath(_out, &len) )
+		{
+			return false;
+		}
+
+		FilePath path(StringView(_out, int32_t(len) ) );
+		path.join(_relative);
+		return pathCopy(_out, _inOutSize, path);
+	}
+#endif // BX_PLATFORM_OSX
+
+#if BX_PLATFORM_LINUX || BX_PLATFORM_BSD
+	static bool getXdgPath(const StringView& _env, const StringView& _default, char* _out, uint32_t* _inOutSize)
+	{
+		uint32_t len = *_inOutSize;
+
+		if (true
+		&&  getEnv(_out, &len, _env)
+		&&  0 != len
+		&&  '/' == _out[0]
+		   )
+		{
+			*_inOutSize = len;
+			return true;
+		}
+
+		len = *_inOutSize;
+
+		if (!getHomePath(_out, &len) )
+		{
+			return false;
+		}
+
+		FilePath path(StringView(_out, int32_t(len) ) );
+		path.join(_default);
+		return pathCopy(_out, _inOutSize, path);
+	}
+#endif // BX_PLATFORM_LINUX || BX_PLATFORM_BSD
+
+	static bool getConfigPath(char* _out, uint32_t* _inOutSize)
+	{
+#if BX_PLATFORM_WINDOWS
+		static constexpr BxKnownFolderId kFolderRoamingAppData = { 0x3eb685db, 0x65f9, 0x4cf6, { 0xa0, 0x3a, 0xe3, 0xef, 0x65, 0x72, 0x9f, 0x3d } };
+		return getKnownFolderPath(kFolderRoamingAppData, _out, _inOutSize);
+#elif BX_PLATFORM_OSX
+		return getHomeRelativePath("Library/Application Support", _out, _inOutSize);
+#elif BX_PLATFORM_LINUX || BX_PLATFORM_BSD
+		return getXdgPath("XDG_CONFIG_HOME", ".config", _out, _inOutSize);
+#else
+		BX_UNUSED(_out, _inOutSize);
+		return false;
+#endif // BX_PLATFORM_*
+	}
+
+	static bool getDownloadsPath(char* _out, uint32_t* _inOutSize)
+	{
+#if BX_PLATFORM_WINDOWS
+		static constexpr BxKnownFolderId kFolderDownloads = { 0x374de290, 0x123f, 0x4565, { 0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b } };
+		return getKnownFolderPath(kFolderDownloads, _out, _inOutSize);
+#elif BX_PLATFORM_OSX
+		return getHomeRelativePath("Downloads", _out, _inOutSize);
+#elif BX_PLATFORM_LINUX || BX_PLATFORM_BSD
+		char home[kMaxFilePath];
+		uint32_t homeLen = BX_COUNTOF(home);
+
+		if (!getHomePath(home, &homeLen) )
+		{
+			return false;
+		}
+
+		char config[kMaxFilePath];
+		uint32_t configLen = BX_COUNTOF(config);
+
+		if (!getConfigPath(config, &configLen) )
+		{
+			return false;
+		}
+
+		FilePath dirs(StringView(config, int32_t(configLen) ) );
+		dirs.join("user-dirs.dirs");
+
+		char text[4096];
+		int32_t size = 0;
+
+		{
+			FileReader reader;
+
+			if (!open(&reader, dirs) )
+			{
+				return false;
+			}
+
+			Error err;
+			size = read(&reader, text, int32_t(sizeof(text) - 1), &err);
+			close(&reader);
+		}
+
+		static constexpr StringView kKey = "XDG_DOWNLOAD_DIR=\"";
+
+		StringView value;
+
+		for (LineReader lr(StringView(text, max(size, 0) ) ); !lr.isDone();)
+		{
+			const StringView line = strLTrimSpace(lr.next() );
+
+			if (0 == strCmp(line, kKey, kKey.getLength() ) )
+			{
+				const StringView rest(line.getPtr() + kKey.getLength(), line.getTerm() );
+				const StringView quote = strFind(rest, '"');
+
+				if (!quote.isEmpty() )
+				{
+					value = StringView(rest.getPtr(), quote.getPtr() );
+				}
+			}
+		}
+
+		if (value.isEmpty() )
+		{
+			return false;
+		}
+
+		FilePath path;
+
+		if (true
+		&&  0 == strCmp(value, "$HOME", 5)
+		&&  (5 == value.getLength() || '/' == value.getPtr()[5])
+		   )
+		{
+			path.set(StringView(home, int32_t(homeLen) ) );
+			value = StringView(value.getPtr() + 5, value.getTerm() );
+
+			if (!value.isEmpty() )
+			{
+				path.join(value);
+			}
+		}
+		else if ('/' == value.getPtr()[0])
+		{
+			path.set(value);
+		}
+		else
+		{
+			return false;
+		}
+
+		return pathCopy(_out, _inOutSize, path);
+#else
+		BX_UNUSED(_out, _inOutSize);
+		return false;
+#endif // BX_PLATFORM_*
+	}
+
+	static bool getDataPath(char* _out, uint32_t* _inOutSize)
+	{
+#if BX_PLATFORM_WINDOWS
+		static constexpr BxKnownFolderId kFolderLocalAppData = { 0xf1b32785, 0x6fba, 0x4fcf, { 0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91 } };
+		return getKnownFolderPath(kFolderLocalAppData, _out, _inOutSize);
+#elif BX_PLATFORM_OSX
+		return getHomeRelativePath("Library/Application Support", _out, _inOutSize);
+#elif BX_PLATFORM_LINUX || BX_PLATFORM_BSD
+		return getXdgPath("XDG_DATA_HOME", ".local/share", _out, _inOutSize);
+#else
+		BX_UNUSED(_out, _inOutSize);
+		return false;
+#endif // BX_PLATFORM_*
+	}
+
+	static bool getCachePath(char* _out, uint32_t* _inOutSize)
+	{
+#if BX_PLATFORM_WINDOWS
+		return getDataPath(_out, _inOutSize);
+#elif BX_PLATFORM_OSX
+		return getHomeRelativePath("Library/Caches", _out, _inOutSize);
+#elif BX_PLATFORM_LINUX || BX_PLATFORM_BSD
+		return getXdgPath("XDG_CACHE_HOME", ".cache", _out, _inOutSize);
+#else
+		BX_UNUSED(_out, _inOutSize);
+		return false;
+#endif // BX_PLATFORM_*
+	}
+
 	FilePath::FilePath()
 	{
 		set("");
@@ -345,6 +599,10 @@ namespace bx
 		case Dir::Executable: ok = getExecutablePath(tmp, &len); break;
 		case Dir::Home:       ok = getHomePath(tmp, &len);       break;
 		case Dir::Temp:       ok = getTempPath(tmp, &len);       break;
+		case Dir::Downloads:  ok = getDownloadsPath(tmp, &len);  break;
+		case Dir::Config:     ok = getConfigPath(tmp, &len);     break;
+		case Dir::Data:       ok = getDataPath(tmp, &len);       break;
+		case Dir::Cache:      ok = getCachePath(tmp, &len);      break;
 
 		default: break;
 		}

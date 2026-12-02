@@ -27,6 +27,10 @@ namespace bx
 			Executable, //!< Executable file path.
 			Home,       //!< User's home directory.
 			Temp,       //!< Temporary directory.
+			Downloads,  //!< User's downloads directory.
+			Config,     //!< User's application configuration directory.
+			Data,       //!< User's application data directory.
+			Cache,      //!< User's application cache directory.
 
 			Count
 		};
