@@ -32,7 +32,7 @@ namespace bx
 		total += write(&smb, _format, _argList, &err);
 		total += write(&smb, "\n\n", &err);
 
-		uintptr_t stack[32];
+		uintptr_t stack[kMaxCallStackFrames];
 		const uint32_t num = getCallStackExact(2 /* skip self */ + _skip, BX_COUNTOF(stack), stack);
 		total += writeCallstack(&smb, stack, num, &err);
 
@@ -76,7 +76,7 @@ namespace bx
 	{
 		va_list argList;
 		va_start(argList, _format);
-		const bool result = s_assertHandler(_location, _skip + 1 /* skip self */, _format, argList);
+		const bool result = s_assertHandler(_location, _skip, _format, argList);
 		va_end(argList);
 
 		return result;

@@ -332,6 +332,10 @@ TEST_CASE("Format %p", "[string][printf]")
 {
 	REQUIRE(testNotStdCompliant("0xbadc0de", "%p", (void*)0xbadc0de) );
 	REQUIRE(testNotStdCompliant("0xbadc0de           ", "%-20p", (void*)0xbadc0de) );
+
+#if BX_ARCH_64BIT
+	REQUIRE(testNotStdCompliant("0x7ff6badc0de", "%p", (void*)uintptr_t(UINT64_C(0x7ff6badc0de) ) ) );
+#endif // BX_ARCH_64BIT
 }
 
 TEST_CASE("Format %s", "[string][printf]")
