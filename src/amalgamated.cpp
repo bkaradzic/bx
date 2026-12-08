@@ -4,6 +4,7 @@
  */
 
 #include "allocator.cpp"
+#include "base64.cpp"
 #include "bitarray.cpp"
 #include "blk.cpp"
 #include "blockstorage.cpp"
