@@ -26,6 +26,9 @@ namespace bx
 	class  StringView;
 	struct WriterI;
 
+	/// Maximum number of stack frames bx captures for callstacks it writes.
+	constexpr uint32_t kMaxCallStackFrames = 32;
+
 	/// Break in debugger.
 	///
 	void debugBreak();
@@ -86,7 +89,35 @@ namespace bx
 	///
 	uint32_t getCallStackExact(uint32_t _skip, uint32_t _max, uintptr_t* _outStack);
 
-	/// Write callstack.
+	/// Called by `resolveCallstack` for each frame, in order.
+	///
+	/// @param[in] _userData User data.
+	/// @param[in] _index Index of frame in call stack.
+	/// @param[in] _filePath Source file path, full and normalized, empty when unknown.
+	/// @param[in] _line Source line, 0 when unknown.
+	/// @param[in] _function Function name, demangled, empty when unknown.
+	///
+	using ResolveCallstackFn = void (*)(
+		  void* _userData
+		, uint32_t _index
+		, const StringView& _filePath
+		, uint32_t _line
+		, const StringView& _function
+		);
+
+	/// Resolve call stack, as `getCallStackFast` or `getCallStackExact` captured it, to source
+	/// locations. Thread safe.
+	///
+	/// @param[in] _stack Call stack, return addresses.
+	/// @param[in] _num Number of frames in `_stack`.
+	/// @param[in] _fn Callback, called for each frame, resolved or not.
+	/// @param[in] _userData User data passed to `_fn`.
+	///
+	/// @returns Number of frames resolved to a source location.
+	///
+	uint32_t resolveCallstack(const uintptr_t* _stack, uint32_t _num, ResolveCallstackFn _fn, void* _userData);
+
+	/// Write callstack, as `resolveCallstack` resolves it.
 	///
 	/// @param[in]  _writer Writer.
 	/// @param[in]  _stack Callstack.

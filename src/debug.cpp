@@ -6,22 +6,28 @@
 #include <bx/debug.h>
 #include <bx/cpu.h>          // atomicCompareAndSwap
 #include <bx/error.h>        // Error
+#include <bx/file.h>         // stat
+#include <bx/mutex.h>        // Mutex
 #include <bx/math.h>         // min, clamp
 #include <bx/string.h>       // isPrint
 #include <bx/readerwriter.h> // WriterI, ErrorContext
 #include <bx/os.h>           // exit
 #include <bx/process.h>      // ProcessReader
-#include <bx/scanner.h>      // Scanner
 #include <bx/thread.h>       // readTeb
 
 #include <inttypes.h>        // PRIx*
 
 #if BX_PLATFORM_LINUX || BX_PLATFORM_OSX
 #	include <cxxabi.h>   // abi::__cxa_demangle
-#	include <execinfo.h> // backtrace, backtrace_symbols
+#	include <execinfo.h> // backtrace
 #	include <unwind.h>   // _Unwind_Backtrace
 #	include <dlfcn.h>
 #	include <pthread.h>  // pthread_getattr_np, pthread_get_stackaddr_np
+
+#	if BX_PLATFORM_LINUX
+#		include <elf.h>  // ET_DYN
+#		include <link.h> // ElfW
+#	endif // BX_PLATFORM_LINUX
 
 #	if BX_PLATFORM_OSX
 #		include <sys/sysctl.h> // sysctl
@@ -59,6 +65,14 @@
 #if BX_CONFIG_CALLSTACK_USE_LIB_BACKTRACE
 #	include <backtrace.h> // backtrace_syminfo
 #endif // BX_CONFIG_CALLSTACK_*
+
+#if BX_COMPILER_MSVC
+extern "C" void* _ReturnAddress();
+#	pragma intrinsic(_ReturnAddress)
+#	define BX_RETURN_ADDRESS() uintptr_t(_ReturnAddress() )
+#else
+#	define BX_RETURN_ADDRESS() uintptr_t(__builtin_return_address(0) )
+#endif // BX_COMPILER_MSVC
 
 #ifndef BX_CONFIG_CALLSTACK_USE_DBGHELP
 #	define BX_CONFIG_CALLSTACK_USE_DBGHELP BX_PLATFORM_WINDOWS
@@ -104,6 +118,11 @@ extern "C" __declspec(dllimport) int   __stdcall IsDebuggerPresent();
 extern "C" __declspec(dllimport) void  __stdcall OutputDebugStringA(const char* _str);
 extern "C" __declspec(dllimport) void* __stdcall GetStdHandle(unsigned long _stdHandle);
 extern "C" __declspec(dllimport) int   __stdcall WriteFile(void* _file, const void* _buffer, unsigned long _sizeInBytes, unsigned long* _outNumberOfBytesWritten, struct _OVERLAPPED* _overlapped);
+#	if BX_CRT_MINGW
+extern "C" __declspec(dllimport) int           __stdcall GetModuleHandleExW(unsigned long _flags, const wchar_t* _moduleName, struct HINSTANCE__** _outModule);
+extern "C" __declspec(dllimport) unsigned long __stdcall K32GetMappedFileNameW(void* _process, void* _address, wchar_t* _outFilePath, unsigned long _size);
+extern "C" __declspec(dllimport) unsigned long __stdcall QueryDosDeviceW(const wchar_t* _deviceName, wchar_t* _outTargetPath, unsigned long _size);
+#	endif // BX_CRT_MINGW
 #	if !BX_PLATFORM_WINDOWS
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long _framesToSkip, unsigned long _framesToCapture, void** _outBacktrace, unsigned long* _outHash);
 #	endif // !BX_PLATFORM_WINDOWS
@@ -710,34 +729,64 @@ namespace bx
 		}
 	}
 
+	static constexpr uint32_t kCallStackInternalFrames = 4;
+
+	using GetCallStackFn = uint32_t (*)(uint32_t _skip, uint32_t _max, uintptr_t* _outStack);
+
+	static uint32_t getCallStackFrom(uintptr_t _returnAddress, GetCallStackFn _fn, uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
+	{
+		const uint32_t max   = _skip + _max + kCallStackInternalFrames;
+		uintptr_t*     stack = (uintptr_t*)BX_STACK_ALLOC(max * sizeof(uintptr_t) );
+
+		const uint32_t num = _fn(0, max, stack);
+
+		uint32_t first = 0;
+		while (first < num
+		&&     _returnAddress != stack[first])
+		{
+			++first;
+		}
+
+		first = min( (num == first ? 0 : first) + _skip, num);
+
+		const uint32_t result = min(num - first, _max);
+		memCopy(_outStack, &stack[first], result * sizeof(uintptr_t) );
+
+		return result;
+	}
+
 	BX_NO_INLINE uint32_t getCallStackFast(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
 	{
+		const uintptr_t returnAddress = BX_RETURN_ADDRESS();
+
 #if BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX
-		return getCallStackSystemVAbi(_skip + 1 /* skip self */, _max, _outStack);
-#elif BX_PLATFORM_WINDOWS
-		return getCallStackWinAbi(_skip + 1 /* skip self */, _max, _outStack);
-#elif BX_PLATFORM_WINRT || BX_PLATFORM_XBOXONE
-		return getCallStackWinRtl(_skip + 1 /* skip self */, _max, _outStack);
+		return getCallStackFrom(returnAddress, getCallStackSystemVAbi, _skip, _max, _outStack);
+#elif BX_PLATFORM_WINDOWS && BX_CPU_X86 && BX_ARCH_32BIT
+		return getCallStackFrom(returnAddress, getCallStackWinAbi, _skip, _max, _outStack);
+#elif BX_PLATFORM_WINDOWS || BX_PLATFORM_WINRT || BX_PLATFORM_XBOXONE
+		return getCallStackFrom(returnAddress, getCallStackWinRtl, _skip, _max, _outStack);
 #elif BX_COMPILER_GCC || BX_COMPILER_CLANG
-		return getCallStackGccBuiltin(_skip + 1 /* skip self */, _max, _outStack);
+		return getCallStackFrom(returnAddress, getCallStackGccBuiltin, _skip, _max, _outStack);
 #else
-		BX_UNUSED(_skip, _max, _outStack);
+		BX_UNUSED(returnAddress, _skip, _max, _outStack);
 		return 0;
 #endif // BX_PLATFORM_*
 	}
 
 	BX_NO_INLINE uint32_t getCallStackExact(uint32_t _skip, uint32_t _max, uintptr_t* _outStack)
 	{
+		const uintptr_t returnAddress = BX_RETURN_ADDRESS();
+
 #if BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX
-		return getCallStackUnwind(_skip + 1 /* skip self */, _max, _outStack);
+		return getCallStackFrom(returnAddress, getCallStackUnwind, _skip, _max, _outStack);
 #elif BX_PLATFORM_OSX
-		return getCallStackExecInfoBacktrace(_skip + 1 /* skip self */, _max, _outStack);
+		return getCallStackFrom(returnAddress, getCallStackExecInfoBacktrace, _skip, _max, _outStack);
 #elif  BX_PLATFORM_WINDOWS \
 	|| BX_PLATFORM_WINRT   \
 	|| BX_PLATFORM_XBOXONE
-		return getCallStackWinRtl(_skip + 1 /* skip self */, _max, _outStack);
+		return getCallStackFrom(returnAddress, getCallStackWinRtl, _skip, _max, _outStack);
 #else
-		BX_UNUSED(_skip, _max, _outStack);
+		BX_UNUSED(returnAddress, _skip, _max, _outStack);
 		return 0;
 #endif // BX_PLATFORM_*
 	}
@@ -745,116 +794,564 @@ namespace bx
 	static constexpr uint32_t kWidth   = 80;
 	static constexpr uint32_t kWidthPc = 16;
 
-#if BX_CONFIG_CALLSTACK_USE_LIB_BACKTRACE
-	struct StackTraceContext
-	{
-		StackTraceContext()
-		{
-			state = backtrace_create_state(NULL, 0, NULL, NULL);
-		}
+#if BX_PLATFORM_LINUX || BX_PLATFORM_OSX || BX_PLATFORM_WINDOWS
+	static constexpr uint32_t kResolveBatch       = 2048;
+	static constexpr uint32_t kResolvePerRun      = BX_PLATFORM_WINDOWS ? 1024 : 2048;
+	static constexpr uint32_t kResolveMaxModules  = 64;
+	static constexpr uint32_t kResolveTextSize    = 1<<20;
+	static constexpr uint32_t kResolveAddressSize = 24;
+	static constexpr uint32_t kResolveMaxArgs     = 8;
+	static constexpr uint32_t kResolveNoModule    = UINT32_MAX;
 
-		struct backtrace_state* state;
+	struct ResolveFrame
+	{
+		uint32_t module;
+		uint32_t function;
+		uint32_t functionLength;
+		uint32_t filePath;
+		uint32_t filePathLength;
+		uint32_t line;
 	};
 
-	static StackTraceContext s_stCtx;
-
-	struct CallbackData
+	struct ResolveModule
 	{
-		StringView resolvedName;
-		StringView fileName;
-		int32_t line;
+		uintptr_t base;
+		uintptr_t offset;
+		uintptr_t begin;
+		uintptr_t end;
+		FilePath  filePath;
+	};
+
+	struct ResolveScratch
+	{
+		ResolveFrame  frames[kResolveBatch];
+		ResolveModule modules[kResolveMaxModules];
+		uint32_t      numModules;
+		uint32_t      indices[kResolvePerRun];
+		const char*   argv[kResolveMaxArgs + kResolvePerRun + 1];
+		char          addresses[kResolvePerRun * kResolveAddressSize];
+		uint32_t      textUsed;
+		char          text[kResolveTextSize];
+	};
+
+	static Mutex& getResolveMutex()
+	{
+		static Mutex s_mutex;
+		return s_mutex;
+	}
+
+	static ResolveScratch* getResolveScratch()
+	{
+		static ResolveScratch* s_scratch = NULL;
+
+		if (NULL == s_scratch)
+		{
+			void* ptr = memoryMap(NULL, sizeof(ResolveScratch), 0, Memory::ReadWrite, ErrorIgnore{});
+
+			if (NULL != ptr)
+			{
+				s_scratch = BX_PLACEMENT_NEW(ptr, ResolveScratch);
+			}
+		}
+
+		return s_scratch;
+	}
+
+	static void resolveRef(ResolveScratch& _scratch, uint32_t& _outOffset, uint32_t& _outLength, const StringView& _str)
+	{
+		const char* text = _scratch.text;
+
+		if (text <= _str.getPtr()
+		&&  _str.getTerm() <= &text[_scratch.textUsed])
+		{
+			_outOffset = uint32_t(_str.getPtr() - text);
+			_outLength = uint32_t(_str.getLength() );
+			return;
+		}
+
+		const uint32_t length = min(uint32_t(_str.getLength() ), kResolveTextSize - _scratch.textUsed);
+		memCopy(&_scratch.text[_scratch.textUsed], _str.getPtr(), length);
+
+		_outOffset = _scratch.textUsed;
+		_outLength = length;
+		_scratch.textUsed += length;
+	}
+
+	static void resolveSet(ResolveScratch& _scratch, uint32_t _index, const StringView& _filePath, uint32_t _line, const StringView& _function)
+	{
+		ResolveFrame& frame = _scratch.frames[_index];
+		resolveRef(_scratch, frame.filePath, frame.filePathLength, _filePath);
+		resolveRef(_scratch, frame.function, frame.functionLength, _function);
+		frame.line = _line;
+	}
+
+#	define BX_RESOLVE_TOOL (0                                                \
+		|| (BX_PLATFORM_LINUX && !BX_CONFIG_CALLSTACK_USE_LIB_BACKTRACE) \
+		|| BX_PLATFORM_OSX                                               \
+		|| BX_CRT_MINGW                                                  \
+		)
+
+#	if BX_RESOLVE_TOOL
+	static bool isResolved(const ResolveScratch& _scratch, uint32_t _index)
+	{
+		return 0 != _scratch.frames[_index].filePathLength;
+	}
+
+	static StringView resolveNextLine(StringView& _inoutRest)
+	{
+		const StringView eol  = strFind(_inoutRest, '\n');
+		const StringView line = { _inoutRest.getPtr(), eol.isEmpty() ? _inoutRest.getTerm() : eol.getPtr() };
+		_inoutRest = eol.isEmpty() ? StringView() : StringView(eol.getTerm(), _inoutRest.getTerm() );
+		return strRTrim(line, "\r");
+	}
+
+	static bool resolveFileLine(const StringView& _text, StringView& _outFilePath, uint32_t& _outLine)
+	{
+		const StringView colon = strRFind(_text, ':');
+
+		if (colon.isEmpty() )
+		{
+			return false;
+		}
+
+		_outFilePath = StringView(_text.getPtr(), colon.getPtr() );
+
+		if (_outFilePath.isEmpty()
+		||  0 == strCmp(_outFilePath, "??") )
+		{
+			return false;
+		}
+
+		int32_t line = 0;
+		fromString(&line, strWord(StringView(colon.getTerm(), _text.getTerm() ) ) );
+		_outLine = uint32_t(max(line, 0) );
+
+		return true;
+	}
+
+	static StringView resolveRun(ResolveScratch& _scratch, const char* const* _argv)
+	{
+		Process process;
+
+		if (!process.open(_argv, ProcessFlags::StdinNull | ProcessFlags::StdoutPipe | ProcessFlags::StderrNull) )
+		{
+			return StringView();
+		}
+
+		char* begin = &_scratch.text[_scratch.textUsed];
+		int32_t size = 0;
+
+		for (;;)
+		{
+			const int32_t left = int32_t(kResolveTextSize - _scratch.textUsed) - size;
+
+			if (0 == left)
+			{
+				char discard[4<<10];
+
+				while (0 < process.readPartial(discard, sizeof(discard) ) )
+				{
+				}
+
+				break;
+			}
+
+			const int32_t got = process.readPartial(&begin[size], left);
+
+			if (0 >= got)
+			{
+				break;
+			}
+
+			size += got;
+		}
+
+		process.wait();
+		_scratch.textUsed += size;
+
+		return StringView(begin, size);
+	}
+
+#		if BX_CRT_MINGW
+	constexpr uint32_t kGetModuleHandleExFlagUnchangedRefcount = 0x00000002;
+	constexpr uint32_t kGetModuleHandleExFlagFromAddress       = 0x00000004;
+	constexpr uint32_t kPeHeaderOffset                         = 0x3c;
+
+	static void* const kCurrentProcess = (void*)UINTPTR_MAX;
+
+	struct PeFileHeader
+	{
+		uint32_t signature;
+		uint16_t machine;
+		uint16_t numSections;
+		uint32_t timeDateStamp;
+		uint32_t symbolTable;
+		uint32_t numSymbols;
+		uint16_t optionalHeaderSize;
+		uint16_t characteristics;
+	};
+
+	struct PeSectionHeader
+	{
+		char     name[8];
+		uint32_t virtualSize;
+		uint32_t virtualAddress;
+		uint32_t rawDataSize;
+		uint32_t rawData;
+		uint32_t relocations;
+		uint32_t lineNumbers;
+		uint16_t numRelocations;
+		uint16_t numLineNumbers;
+		uint32_t characteristics;
+	};
+
+	static bool getTextSection(uintptr_t& _outBegin, uintptr_t& _outEnd, const void* _module)
+	{
+		const uint8_t*         base    = (const uint8_t*)_module;
+		const PeFileHeader*    header  = (const PeFileHeader*)(base + *(const uint32_t*)(base + kPeHeaderOffset) );
+		const PeSectionHeader* section = (const PeSectionHeader*)( (const uint8_t*)&header[1] + header->optionalHeaderSize);
+
+		for (uint32_t ii = 0, num = header->numSections; ii < num; ++ii)
+		{
+			if (0 == memCmp(section[ii].name, ".text", sizeof(".text") ) )
+			{
+				_outBegin = uintptr_t(base) + section[ii].virtualAddress;
+				_outEnd   = _outBegin + section[ii].virtualSize;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	static bool getModuleFilePath(FilePath& _outFilePath, void* _module)
+	{
+		wchar_t mappedUtf16[kMaxFilePath];
+		const uint32_t len = K32GetMappedFileNameW(kCurrentProcess, _module, mappedUtf16, BX_COUNTOF(mappedUtf16) );
+
+		char mapped[kMaxFilePath];
+
+		if (0 == len
+		||  BX_COUNTOF(mappedUtf16) <= len
+		||  0 == fromUtf16(mapped, BX_COUNTOF(mapped), (const uint16_t*)mappedUtf16) )
+		{
+			return false;
+		}
+
+		const StringView kNetworkDevice = "\\Device\\Mup\\";
+
+		if (0 == strCmpI(mapped, kNetworkDevice, kNetworkDevice.getLength() ) )
+		{
+			FixedStringT<kMaxFilePath> filePath("\\\\");
+			filePath.append(&mapped[kNetworkDevice.getLength()]);
+			_outFilePath.set(filePath);
+			return true;
+		}
+
+		wchar_t drive[] = L"A:";
+
+		for (; drive[0] <= L'Z'; ++drive[0])
+		{
+			wchar_t deviceUtf16[kMaxFilePath];
+			char    device[kMaxFilePath];
+
+			if (0 == QueryDosDeviceW(drive, deviceUtf16, BX_COUNTOF(deviceUtf16) )
+			||  0 == fromUtf16(device, BX_COUNTOF(device), (const uint16_t*)deviceUtf16) )
+			{
+				continue;
+			}
+
+			const int32_t deviceLen = strLen(device);
+
+			if (0 == strCmpI(mapped, device, deviceLen)
+			&&  '\\' == mapped[deviceLen])
+			{
+				FixedStringT<kMaxFilePath> filePath;
+				const char driveName[] = { char(drive[0]), ':', '\0' };
+				filePath.append(driveName);
+				filePath.append(&mapped[deviceLen]);
+				_outFilePath.set(filePath);
+				return true;
+			}
+		}
+
+		return false;
+	}
+#		endif // BX_CRT_MINGW
+
+	static uint32_t resolveModuleFind(ResolveScratch& _scratch, uintptr_t _addr)
+	{
+		ResolveModule module;
+
+#		if BX_CRT_MINGW
+		HINSTANCE__* handle = NULL;
+
+		if (0 == GetModuleHandleExW(
+			  kGetModuleHandleExFlagFromAddress | kGetModuleHandleExFlagUnchangedRefcount
+			, (const wchar_t*)_addr
+			, &handle
+			)
+		||  NULL == handle)
+		{
+			return kResolveNoModule;
+		}
+
+		module.base = uintptr_t(handle);
+#		else
+		Dl_info info;
+
+		if (0 == dladdr( (const void*)_addr, &info)
+		||  NULL == info.dli_fbase)
+		{
+			return kResolveNoModule;
+		}
+
+		module.base = uintptr_t(info.dli_fbase);
+#		endif // BX_CRT_MINGW
+
+		for (uint32_t ii = 0, num = _scratch.numModules; ii < num; ++ii)
+		{
+			if (module.base == _scratch.modules[ii].base)
+			{
+				return ii;
+			}
+		}
+
+		if (kResolveMaxModules == _scratch.numModules)
+		{
+			return kResolveNoModule;
+		}
+
+		module.offset = 0;
+		module.begin  = 0;
+		module.end    = UINTPTR_MAX;
+
+#		if BX_CRT_MINGW
+		if (!getTextSection(module.begin, module.end, handle)
+		||  !getModuleFilePath(module.filePath, handle) )
+		{
+			return kResolveNoModule;
+		}
+
+		module.offset = module.begin;
+#		else
+		Dl_info self;
+
+		if (NULL == info.dli_fname
+		||  (0 != dladdr( (const void*)&resolveCallstack, &self) && info.dli_fbase == self.dli_fbase) )
+		{
+			module.filePath.set(Dir::Executable);
+		}
+		else
+		{
+			module.filePath.set(info.dli_fname);
+		}
+
+#			if BX_PLATFORM_LINUX
+		if (ET_DYN == ( (const ElfW(Ehdr)*)info.dli_fbase)->e_type)
+		{
+			module.offset = module.base;
+		}
+#			endif // BX_PLATFORM_LINUX
+#		endif // BX_CRT_MINGW
+
+		_scratch.modules[_scratch.numModules] = module;
+		return _scratch.numModules++;
+	}
+
+	static void resolveTool(ResolveScratch& _scratch, const uintptr_t* _stack, uint32_t _num)
+	{
+		_scratch.numModules = 0;
+
+		for (uint32_t ii = 0; ii < _num; ++ii)
+		{
+			_scratch.frames[ii].module = 0 == _stack[ii] || isResolved(_scratch, ii)
+				? kResolveNoModule
+				: resolveModuleFind(_scratch, _stack[ii] - 1)
+				;
+		}
+
+		for (uint32_t mm = 0, numModules = _scratch.numModules; mm < numModules; ++mm)
+		{
+			const ResolveModule& module = _scratch.modules[mm];
+
+#		if BX_PLATFORM_OSX
+			char base[kResolveAddressSize];
+			snprintf(base, BX_COUNTOF(base), "0x%" PRIxPTR, module.base);
+
+			FixedString1024 dsym(module.filePath);
+			dsym.append(".dSYM/Contents/Resources/DWARF/");
+			dsym.append(module.filePath.getFileName() );
+
+			FileInfo fi;
+			const FilePath object = stat(fi, FilePath(dsym) )
+				? FilePath(dsym)
+				: module.filePath
+				;
+#		endif // BX_PLATFORM_OSX
+
+			for (uint32_t ii = 0; ii < _num;)
+			{
+				uint32_t numArgs = 0;
+
+#		if BX_PLATFORM_OSX
+				_scratch.argv[numArgs++] = "atos";
+				_scratch.argv[numArgs++] = "--fullPath";
+				_scratch.argv[numArgs++] = "-o";
+				_scratch.argv[numArgs++] = object.getCPtr();
+				_scratch.argv[numArgs++] = "-l";
+				_scratch.argv[numArgs++] = base;
+#		else
+				_scratch.argv[numArgs++] = "addr2line";
+				_scratch.argv[numArgs++] = "-C";
+				_scratch.argv[numArgs++] = "-f";
+#			if BX_CRT_MINGW
+				_scratch.argv[numArgs++] = "-j";
+				_scratch.argv[numArgs++] = ".text";
+#			endif // BX_CRT_MINGW
+				_scratch.argv[numArgs++] = "-e";
+				_scratch.argv[numArgs++] = module.filePath.getCPtr();
+#		endif // BX_PLATFORM_OSX
+
+				uint32_t numIndices = 0;
+
+				for (; ii < _num && numIndices < kResolvePerRun; ++ii)
+				{
+					const uintptr_t addr = _stack[ii] - 1;
+
+					if (mm != _scratch.frames[ii].module
+					||  module.begin > addr
+					||  module.end  <= addr)
+					{
+						continue;
+					}
+
+					char* address = &_scratch.addresses[numIndices * kResolveAddressSize];
+					snprintf(address, kResolveAddressSize, "0x%" PRIxPTR, addr - module.offset);
+
+					_scratch.argv[numArgs++]           = address;
+					_scratch.indices[numIndices++] = ii;
+				}
+
+				_scratch.argv[numArgs] = NULL;
+
+				if (0 == numIndices)
+				{
+					continue;
+				}
+
+				StringView rest = resolveRun(_scratch, _scratch.argv);
+
+				for (uint32_t jj = 0; jj < numIndices && !rest.isEmpty(); ++jj)
+				{
+					StringView filePath;
+					uint32_t   line = 0;
+
+#		if BX_PLATFORM_OSX
+					const StringView text     = resolveNextLine(rest);
+					const StringView in       = strFind(text, " (in ");
+					const StringView function = in.isEmpty() ? StringView() : StringView(text.getPtr(), in.getPtr() );
+					const StringView open     = strRFind(text, '(');
+
+					if (in.isEmpty()
+					||  open.isEmpty()
+					||  open.getPtr() < in.getTerm()
+					||  !resolveFileLine(strRTrim(StringView(open.getTerm(), text.getTerm() ), ")"), filePath, line) )
+					{
+						filePath = StringView();
+					}
+#		else
+					const StringView name     = resolveNextLine(rest);
+					const StringView fileLine = resolveNextLine(rest);
+					const StringView function = 0 == strCmp(name, "??") ? StringView() : name;
+
+					if (!resolveFileLine(fileLine, filePath, line) )
+					{
+						filePath = StringView();
+					}
+#		endif // BX_PLATFORM_OSX
+
+					const uint32_t index = _scratch.indices[jj];
+					ResolveFrame&  frame = _scratch.frames[index];
+
+					if (!filePath.isEmpty() )
+					{
+						resolveSet(_scratch, index, filePath, line, function);
+					}
+					else if (0 == frame.functionLength)
+					{
+						resolveRef(_scratch, frame.function, frame.functionLength, function);
+					}
+				}
+			}
+		}
+	}
+#	endif // BX_RESOLVE_TOOL
+
+#	if BX_CONFIG_CALLSTACK_USE_LIB_BACKTRACE
+	struct BacktraceResolve
+	{
+		ResolveScratch* scratch;
+		uint32_t        index;
 	};
 
 	static void backtraceSymInfoCb(void* _data, uintptr_t _pc, const char* _symName, uintptr_t _symVal, uintptr_t _symSize)
 	{
-		BX_UNUSED(_pc, _symVal);
+		BX_UNUSED(_pc, _symVal, _symSize);
 
-		CallbackData* cbData = (CallbackData*)_data;
-		cbData->resolvedName.set(_symName, _symSize);
+		if (NULL == _symName)
+		{
+			return;
+		}
+
+		BacktraceResolve& br = *(BacktraceResolve*)_data;
+		ResolveFrame& frame = br.scratch->frames[br.index];
+
+		char   demangled[4096];
+		size_t demangledLen = BX_COUNTOF(demangled);
+		int32_t status;
+		abi::__cxa_demangle(_symName, demangled, &demangledLen, &status);
+
+		resolveRef(*br.scratch, frame.function, frame.functionLength, 0 == status ? StringView(demangled) : StringView(_symName) );
 	}
 
 	static int backtraceFullCb(void* _data, uintptr_t _pc, const char* _fileName, int32_t _lineNo, const char* _function)
 	{
 		BX_UNUSED(_pc, _function);
 
-		CallbackData* cbData = (CallbackData*)_data;
-		if (NULL == _fileName)
+		if (NULL != _fileName)
 		{
-			cbData->fileName.set("<Unknown?>");
-			cbData->line = -1;
-		}
-		else
-		{
-			cbData->fileName.set(_fileName);
-			cbData->line = _lineNo;
+			BacktraceResolve& br = *(BacktraceResolve*)_data;
+			ResolveFrame& frame = br.scratch->frames[br.index];
+			resolveRef(*br.scratch, frame.filePath, frame.filePathLength, StringView(_fileName) );
+			frame.line = uint32_t(max(_lineNo, 0) );
 		}
 
 		return 1;
 	}
 
-	int32_t writeCallstack(WriterI* _writer, const uintptr_t* _stack, uint32_t _num, Error* _err)
+	static void resolveBatch(ResolveScratch& _scratch, const uintptr_t* _stack, uint32_t _num)
 	{
-		BX_ERROR_SCOPE(_err);
+		static struct backtrace_state* s_state = backtrace_create_state(NULL, 0, NULL, NULL);
 
-		char   demangleBuf[4096];
-		size_t demangleLen = BX_COUNTOF(demangleBuf);
-
-		int32_t total = write(_writer, _err, "Callstack (%d):\n", _num);
-
-		total += write(_writer, _err, "\t #: %-*s   Line  %-*s  Function ---\n", kWidth, "File ---", kWidthPc, "PC ---");
-
-		CallbackData cbData;
-
-		for (uint32_t ii = 0; ii < _num && _err->isOk(); ++ii)
+		for (uint32_t ii = 0; ii < _num; ++ii)
 		{
-			backtrace_pcinfo(s_stCtx.state, _stack[ii], backtraceFullCb, NULL, &cbData);
-
-			StringView demangledName = "<Unknown?>";
-
-			if (1 == backtrace_syminfo(s_stCtx.state, _stack[ii], backtraceSymInfoCb, NULL, &cbData)
-			&&  !cbData.resolvedName.isEmpty() )
+			if (0 != _stack[ii])
 			{
-				demangleLen = BX_COUNTOF(demangleBuf);
-				int32_t demangleStatus;
-				abi::__cxa_demangle(cbData.resolvedName.getPtr(), demangleBuf, &demangleLen, &demangleStatus);
-
-				if (0 == demangleStatus)
-				{
-					demangledName.set({demangleBuf, narrowCast<int32_t>(demangleLen) });
-				}
-			}
-
-			const StringView fileName = strTail(cbData.fileName, kWidth);
-
-			total += write(_writer, _err
-				, "\t%2d: %-*S % 6d  %*p  %S\n"
-				, ii
-				, kWidth
-				, &fileName
-				, cbData.line
-				, kWidthPc
-				, _stack[ii]
-				, &demangledName
-				);
-
-			if (0 == strCmp(demangledName, "main", 4) )
-			{
-				if (0 != _num-1-ii)
-				{
-					total += write(_writer, _err
-						, "\t... %d more stack frames below 'main'.\n"
-						, _num-1-ii
-						);
-				}
-				break;
+				BacktraceResolve br = { &_scratch, ii };
+				backtrace_pcinfo(s_state, _stack[ii] - 1, backtraceFullCb, NULL, &br);
+				backtrace_syminfo(s_state, _stack[ii] - 1, backtraceSymInfoCb, NULL, &br);
 			}
 		}
-
-		return total;
 	}
 
-#elif BX_CONFIG_CALLSTACK_USE_DBGHELP
+#	elif BX_PLATFORM_LINUX || BX_PLATFORM_OSX
+	static void resolveBatch(ResolveScratch& _scratch, const uintptr_t* _stack, uint32_t _num)
+	{
+		resolveTool(_scratch, _stack, _num);
+	}
 
+#	elif BX_PLATFORM_WINDOWS
 	struct DbgHelpSymbolInfo
 	{
 		uint32_t SizeOfStruct;
@@ -883,456 +1380,238 @@ namespace bx
 		uintptr_t   Address;
 	};
 
-	typedef bool (__stdcall* SymInitializeFn)(void* _process, const char* _userSearchPath, bool _invadeProcess);
-	typedef bool (__stdcall* SymCleanupFn)(void* _process);
-	typedef bool (__stdcall* SymFromAddrFn)(void* _process, uint64_t _address, uint64_t* _outDisplacement, DbgHelpSymbolInfo* _inoutSymbol);
-	typedef bool (__stdcall* SymGetLineFromAddrFn)(void* _process, uintptr_t _address, uint32_t* _outDisplacement, ImageHlpLine* _inoutLine);
+	using SymInitializeFn      = bool     (__stdcall*)(void* _process, const char* _userSearchPath, bool _invadeProcess);
+	using SymSetOptionsFn      = uint32_t (__stdcall*)(uint32_t _options);
+	using SymFromAddrFn        = bool     (__stdcall*)(void* _process, uint64_t _address, uint64_t* _outDisplacement, DbgHelpSymbolInfo* _inoutSymbol);
+	using SymGetLineFromAddrFn = bool     (__stdcall*)(void* _process, uintptr_t _address, uint32_t* _outDisplacement, ImageHlpLine* _inoutLine);
 
 	constexpr uint32_t kSymOptUndName       = 0x00000002;
 	constexpr uint32_t kSymOptDeferredLoads = 0x00000004;
 	constexpr uint32_t kSymOptLoadLines     = 0x00000010;
+	constexpr uint32_t kSymFlagExport       = 0x00000200;
 
-	static void* kCurrentProcess = (void*)UINTPTR_MAX;
-
-	typedef uint32_t (__stdcall* SymSetOptionsFn)(uint32_t _options);
-
-	struct DbgHelpSymbolResolve
+	struct DbgHelp
 	{
-		void init()
+		DbgHelp()
 		{
-			m_imageHlpDll = dlopen("dbghelp.dll");
-
-			if (NULL != m_imageHlpDll)
+			if constexpr (!BX_CONFIG_CALLSTACK_USE_DBGHELP)
 			{
-				auto symInitialize      = dlsym<SymInitializeFn     >(m_imageHlpDll, "SymInitialize");
-				auto symSetOptions      = dlsym<SymSetOptionsFn     >(m_imageHlpDll, "SymSetOptions");
-				auto symCleanup         = dlsym<SymCleanupFn        >(m_imageHlpDll, "SymCleanup");
-				auto symFromAddr        = dlsym<SymFromAddrFn       >(m_imageHlpDll, "SymFromAddr");
-				auto symGetLineFromAddr = dlsym<SymGetLineFromAddrFn>(m_imageHlpDll, BX_ARCH_32BIT ? "SymGetLineFromAddr" : "SymGetLineFromAddr64");
+				return;
+			}
 
-				if (true
-				&& NULL != symInitialize
-				&& NULL != symSetOptions
-				&& NULL != symCleanup
-				&& NULL != symFromAddr
-				&& NULL != symGetLineFromAddr
-				   )
-				{
-					symSetOptions(kSymOptUndName | kSymOptDeferredLoads | kSymOptLoadLines);
+			void* dll = dlopen("dbghelp.dll");
 
-					char symCache[1024] = "SRV*";
-					uint32_t len = BX_COUNTOF(symCache) - 4;
-					if (getEnv(symCache + 4, &len, "TEMP") )
-					{
-						len += 4;
-						snprintf(symCache + len, BX_COUNTOF(symCache) - len, "\\SymbolCache*http://msdl.microsoft.com/download/symbols;");
-					}
-					else
-					{
-						symCache[0] = '\0';
-					}
+			if (NULL == dll)
+			{
+				return;
+			}
 
-					if (symInitialize(kCurrentProcess, symCache, true) )
-					{
-						m_symCleanup         = symCleanup;
-						m_symFromAddr        = symFromAddr;
-						m_symGetLineFromAddr = symGetLineFromAddr;
-					}
-					else
-					{
-						BX_TRACE("Failed to initialize debug symbols!");
-						cleanup();
-					}
-				}
-				else
-				{
-					BX_TRACE("Failed to obtain debug symbols functions!");
-					cleanup();
-				}
+			const SymInitializeFn      symInitialize      = dlsym<SymInitializeFn     >(dll, "SymInitialize");
+			const SymSetOptionsFn      symSetOptions      = dlsym<SymSetOptionsFn     >(dll, "SymSetOptions");
+			const SymFromAddrFn        symFromAddr        = dlsym<SymFromAddrFn       >(dll, "SymFromAddr");
+			const SymGetLineFromAddrFn symGetLineFromAddr = dlsym<SymGetLineFromAddrFn>(dll, BX_ARCH_32BIT ? "SymGetLineFromAddr" : "SymGetLineFromAddr64");
+
+			if (NULL == symInitialize
+			||  NULL == symSetOptions
+			||  NULL == symFromAddr
+			||  NULL == symGetLineFromAddr)
+			{
+				return;
+			}
+
+			symSetOptions(kSymOptUndName | kSymOptDeferredLoads | kSymOptLoadLines);
+
+			char symCache[1024] = "SRV*";
+			uint32_t len = BX_COUNTOF(symCache) - 4;
+
+			if (getEnv(symCache + 4, &len, "TEMP") )
+			{
+				len += 4;
+				snprintf(symCache + len, BX_COUNTOF(symCache) - len, "\\SymbolCache*http://msdl.microsoft.com/download/symbols;");
+			}
+			else
+			{
+				symCache[0] = '\0';
+			}
+
+			if (symInitialize(kDbgHelpProcess, symCache, true) )
+			{
+				m_symFromAddr        = symFromAddr;
+				m_symGetLineFromAddr = symGetLineFromAddr;
 			}
 		}
 
-		~DbgHelpSymbolResolve()
-		{
-			cleanup();
-		}
+		static inline void* const kDbgHelpProcess = (void*)UINTPTR_MAX;
 
-		bool hasSymbols() const
-		{
-			return NULL != m_imageHlpDll;
-		}
-
-		bool resolve(uintptr_t _addr, FixedString1024& _outFunctionName, FilePath& _outFilePath, int32_t& _outLine) const
-		{
-			if (hasSymbols() )
-			{
-				DbgHelpSymbolInfo dhsi = {};
-				dhsi.SizeOfStruct = sizeof(DbgHelpSymbolInfo) - sizeof(dhsi.Name);
-				dhsi.MaxNameLen   = sizeof(dhsi.Name);
-
-				ImageHlpLine ihl = {};
-				ihl.SizeOfStruct = sizeof(ImageHlpLine);
-
-				uint32_t lineDisplacement;
-
-				if (true
-				&&  m_symFromAddr(kCurrentProcess, _addr, NULL, &dhsi)
-				&&  m_symGetLineFromAddr(kCurrentProcess, _addr, &lineDisplacement, &ihl)
-				   )
-				{
-					_outFunctionName.set(dhsi.Name);
-					_outFilePath.set(ihl.FileName);
-					_outLine = ihl.LineNumber;
-
-					return true;
-				}
-			}
-
-			return false;
-		}
-
-		void cleanup()
-		{
-			if (NULL != m_imageHlpDll)
-			{
-				if (NULL != m_symCleanup)
-				{
-					m_symCleanup(kCurrentProcess);
-				}
-
-				m_symCleanup         = NULL;
-				m_symFromAddr        = NULL;
-				m_symGetLineFromAddr = NULL;
-
-				dlclose(m_imageHlpDll);
-				m_imageHlpDll = NULL;
-			}
-		}
-
-		void* m_imageHlpDll = NULL;
-
-		SymCleanupFn         m_symCleanup         = NULL;
 		SymFromAddrFn        m_symFromAddr        = NULL;
 		SymGetLineFromAddrFn m_symGetLineFromAddr = NULL;
 	};
 
-	static DbgHelpSymbolResolve s_dbgHelpSymbolResolve;
-
-	int32_t writeCallstack(WriterI* _writer, const uintptr_t* _stack, uint32_t _num, Error* _err)
+	static void resolveBatch(ResolveScratch& _scratch, const uintptr_t* _stack, uint32_t _num)
 	{
-		int32_t total = write(_writer, _err, "Callstack (%d):\n", _num);
+		static DbgHelp s_dbgHelp;
 
-		total += write(_writer, _err, "\t #: %-*s   Line  %-*s  Function ---\n", kWidth, "File ---", kWidthPc, "PC ---");
-
-		static bool initCalled = false;
-
-		if (!initCalled)
+		if (NULL != s_dbgHelp.m_symFromAddr)
 		{
-			initCalled = true;
-
-			s_dbgHelpSymbolResolve.init();
-		}
-
-		for (uint32_t ii = 0; ii < _num && _err->isOk(); ++ii)
-		{
-			FixedString1024 functionName;
-			FilePath filePath;
-			int32_t line;
-
-			if (!s_dbgHelpSymbolResolve.resolve(_stack[ii], functionName, filePath, line))
+			for (uint32_t ii = 0; ii < _num; ++ii)
 			{
-				functionName = "<Unknown?>";
-				filePath     = "<Unknown?>";
-				line         = -1;
+				if (0 == _stack[ii])
+				{
+					continue;
+				}
+
+				const uintptr_t addr = _stack[ii] - 1;
+
+				DbgHelpSymbolInfo symbol = {};
+				symbol.SizeOfStruct = sizeof(DbgHelpSymbolInfo) - sizeof(symbol.Name);
+				symbol.MaxNameLen   = sizeof(symbol.Name);
+
+				ImageHlpLine line = {};
+				line.SizeOfStruct = sizeof(ImageHlpLine);
+
+				uint32_t displacement = 0;
+
+				uint64_t symbolDisplacement = 0;
+				char     exported[BX_COUNTOF(symbol.Name) + kResolveAddressSize];
+
+				StringView function;
+
+				if (s_dbgHelp.m_symFromAddr(DbgHelp::kDbgHelpProcess, addr, &symbolDisplacement, &symbol) )
+				{
+					function = 0 != (symbol.Flags & kSymFlagExport)
+						? StringView(exported, snprintf(exported, BX_COUNTOF(exported), "%s+0x%" PRIx64, symbol.Name, symbolDisplacement) )
+						: StringView(symbol.Name)
+						;
+				}
+
+				const bool hasLine = true
+					&& s_dbgHelp.m_symGetLineFromAddr(DbgHelp::kDbgHelpProcess, addr, &displacement, &line)
+					&& NULL != line.FileName
+					;
+
+				resolveSet(_scratch, ii, hasLine ? StringView(line.FileName) : StringView(), hasLine ? line.LineNumber : 0, function);
 			}
-
-			const StringView fileName = strTail(filePath, kWidth);
-
-			total += write(_writer, _err
-				, "\t%2d: %-*S % 6d  %*p  %s\n"
-				, ii
-				, kWidth
-				, &fileName
-				, line
-				, kWidthPc
-				, _stack[ii]
-				, functionName.getCPtr()
-				);
 		}
 
-		return total;
+#		if BX_CRT_MINGW
+		resolveTool(_scratch, _stack, _num);
+#		endif // BX_CRT_MINGW
 	}
+#	endif // BX_PLATFORM_*
 
-#elif BX_CONFIG_CALLSTACK_USE_EXECINFO
-
-	int32_t writeCallstack(WriterI* _writer, const uintptr_t* _stack, uint32_t _num, Error* _err)
+	uint32_t resolveCallstack(const uintptr_t* _stack, uint32_t _num, ResolveCallstackFn _fn, void* _userData)
 	{
-		int32_t total = write(_writer, _err, "Callstack (%d):\n", _num);
+		MutexScope scope(getResolveMutex() );
 
-		// Linux:
-		// <executable>([function]<+offset>)<space>[<address>]
-		//
-		// macOS:
-		// <index><space><executable><space><address><space><function><space>+<space><offset>
-		char** symbols = backtrace_symbols( (void* const*) _stack, _num);
+		ResolveScratch* scratch = getResolveScratch();
+		uint32_t numResolved = 0;
 
-#	if BX_PLATFORM_LINUX
-
-		struct Addr2Line
+		for (uint32_t begin = 0; begin < _num; begin += kResolveBatch)
 		{
-			StringView functionName;
-			StringView filePath;
-			int32_t    line;
-		};
+			const uint32_t num = min(_num - begin, kResolveBatch);
 
-		char addr2LineBuffer[32<<10];
-		Addr2Line* addr2Line = (Addr2Line*)BX_STACK_ALLOC(_num * sizeof(Addr2Line) );
-
-		{
-			FixedStringT<4096> args;
-			FilePath first;
-
-			for (uint32_t ii = 0; ii < _num; ++ii)
+			if (NULL == scratch)
 			{
-				Addr2Line& a2l = addr2Line[ii];
+				for (uint32_t ii = 0; ii < num; ++ii)
+				{
+					_fn(_userData, begin + ii, StringView(), 0, StringView() );
+				}
 
-				a2l.functionName = "<Unknown?>";
-				a2l.filePath     = "<Unknown?>";
-				a2l.line         = -1;
+				continue;
 			}
 
-			for (uint32_t ii = 0; ii < _num; ++ii)
+			scratch->textUsed = 0;
+			memSet(scratch->frames, 0, num * sizeof(ResolveFrame) );
+
+			resolveBatch(*scratch, &_stack[begin], num);
+
+			for (uint32_t ii = 0; ii < num; ++ii)
 			{
-				const StringView line(symbols[ii]);
+				const ResolveFrame& frame = scratch->frames[ii];
+				const StringView function(&scratch->text[frame.function], int32_t(frame.functionLength) );
 
-				const StringView parenS = strFind(line, '(');
-
-				if (parenS.isEmpty() )
+				if (0 == frame.filePathLength)
 				{
+					_fn(_userData, begin + ii, StringView(), 0, function);
 					continue;
 				}
 
-				const FilePath filePath({ line.getPtr(), parenS.getPtr() });
+				const FilePath filePath(StringView(&scratch->text[frame.filePath], int32_t(frame.filePathLength) ) );
+				_fn(_userData, begin + ii, filePath, frame.line, function);
 
-				StringView offset(parenS.getTerm(), line.getTerm() );
-				const StringView parenE = strFind(offset, ')');
-
-				if (parenE.isEmpty() )
-				{
-					continue;
-				}
-
-				offset.set(parenS.getTerm(), parenE.getPtr() );
-
-				if (first.isEmpty() )
-				{
-					first.set(filePath);
-
-					args.append("-C -f -e ");
-					args.append(filePath);
-				}
-
-				if (first != filePath)
-				{
-					continue;
-				}
-
-				args.append(" ");
-				args.append(offset);
-			}
-
-			{
-				ProcessReader reader;
-				if (open(&reader, "addr2line", args, ErrorIgnore{}) )
-				{
-					int32_t bytes = read(&reader, addr2LineBuffer, sizeof(addr2LineBuffer), ErrorIgnore{});
-
-					if (-1 != bytes)
-					{
-						uint32_t ii = 0;
-						for (LineReader lr({addr2LineBuffer, bytes}); !lr.isDone(); ++ii)
-						{
-							const StringView functionName = lr.next();
-
-							const StringView filePath = lr.next();
-
-							const StringView colon = strFind(filePath, ':');
-
-							if (!colon.isEmpty() )
-							{
-								Addr2Line& a2l = addr2Line[ii];
-
-								a2l.functionName = functionName;
-								a2l.filePath     = StringView(filePath.getPtr(), colon.getPtr() );
-								fromString(&a2l.line, StringView(strWord({ colon.getTerm(), filePath.getTerm() }) ) );
-							}
-						}
-					}
-
-					close(&reader);
-				}
+				++numResolved;
 			}
 		}
-#	elif BX_PLATFORM_OSX
 
-		char atosBuffer[32<<10];
-
-#	endif // BX_PLATFORM_*
-
-		total += write(_writer, _err, "\t #: %-*s   Line  %-*s  Function ---\n", kWidth, "File ---", kWidthPc, "PC ---");
-
-		for (uint32_t ii = 0; ii < _num && _err->isOk(); ++ii)
-		{
-			FixedString1024 functionName;
-			FilePath filePath("<Unknown?>");
-			int32_t line = -1;
-
-#	if BX_PLATFORM_LINUX
-			filePath = addr2Line[ii].filePath;
-			line = addr2Line[ii].line;
-			functionName = addr2Line[ii].functionName;
-
-#	elif BX_PLATFORM_OSX
-			StringView atosFunctionName("<Unknown?>");
-
-			functionName.set(
-				strWord(
-				strLTrimSpace(
-				strLTrimNonSpace(
-				strLTrimSpace(
-				strLTrimNonSpace(
-				strLTrimSpace(
-				strLTrimNonSpace(
-					symbols[ii]
-					) ) ) ) ) ) )
-					);
-
-			Dl_info info;
-			dladdr( (const void*)_stack[ii], &info);
-
-			{
-				char args[4096];
-
-				snprintf(args, BX_COUNTOF(args), "--fullPath -o %s -l %x %x"
-					, info.dli_fname
-					, info.dli_fbase
-					, _stack[ii]
-					);
-
-				ProcessReader reader;
-				if (open(&reader, "atos", args, ErrorIgnore{}) )
-				{
-					int32_t bytes = read(&reader, atosBuffer, sizeof(atosBuffer), ErrorIgnore{});
-
-					if (-1 != bytes)
-					{
-						for (LineReader lr({atosBuffer, bytes}); !lr.isDone();)
-						{
-							Scanner scanner(lr.next() );
-
-							atosFunctionName = scanner.acceptUntil(" (");
-
-							if (atosFunctionName.isEmpty() )
-							{
-								break;
-							}
-
-							scanner.accept(" (");
-
-							filePath = scanner.acceptUntil(":");
-
-							if (filePath.isEmpty() )
-							{
-								filePath = "<Unknown?>";
-								break;
-							}
-
-							scanner.accept(':');
-
-							const StringView lineStr = scanner.acceptUntil(")");
-
-							if (!lineStr.isEmpty() )
-							{
-								fromString(&line, lineStr);
-							}
-						}
-					}
-
-					close(&reader);
-				}
-			}
-
-			char    demangleBuf[4096];
-			size_t  demangleLen = BX_COUNTOF(demangleBuf);
-			int32_t demangleStatus;
-			abi::__cxa_demangle(functionName.getCPtr(), demangleBuf, &demangleLen, &demangleStatus);
-
-			if (0 == demangleStatus)
-			{
-				functionName.set({demangleBuf, narrowCast<int32_t>(demangleLen) });
-			}
-			else
-			{
-				functionName = atosFunctionName;
-			}
-
-#	endif // BX_PLATFORM_*
-
-			const StringView fileName = strTail(filePath, kWidth);
-
-			total += write(_writer, _err
-				, "\t%2d: %-*S % 6d  %*p  %s\n"
-				, ii
-				, kWidth
-				, &fileName
-				, line
-				, kWidthPc
-				, _stack[ii]
-				, functionName.getCPtr()
-				);
-		}
-
-		/*backtrace_symbols_*/::free(symbols);
-
-		return total;
+		return numResolved;
 	}
 
 #else
 
-	int32_t writeCallstack(WriterI* _writer, const uintptr_t* _stack, uint32_t _num, Error* _err)
+	uint32_t resolveCallstack(const uintptr_t* _stack, uint32_t _num, ResolveCallstackFn _fn, void* _userData)
 	{
-		int32_t total = write(_writer, _err, "Callstack (%d): - symbol resolve is not available\n", _num);
+		BX_UNUSED(_stack);
 
-		total += write(_writer, _err, "\t #: %-*s   Line  %-*s  Function ---\n", kWidth, "File ---", kWidthPc, "PC ---");
-
-		const StringView fileName      = "<unknown?>";
-		const StringView demangledName = "<unknown?>";
-
-		for (uint32_t ii = 0; ii < _num && _err->isOk(); ++ii)
+		for (uint32_t ii = 0; ii < _num; ++ii)
 		{
-			total += write(_writer, _err
-				, "\t%2d: %-*S % 6d  %*p  %S\n"
-				, ii
-				, kWidth
-				, &fileName
-				, -1
-				, kWidthPc
-				, _stack[ii]
-				, &demangledName
-				);
+			_fn(_userData, ii, StringView(), 0, StringView() );
 		}
 
-		return total;
+		return 0;
 	}
 
-#endif // BX_CONFIG_CALLSTACK_*
+#endif // BX_PLATFORM_LINUX || BX_PLATFORM_OSX || BX_PLATFORM_WINDOWS
+
+	struct WriteCallstack
+	{
+		WriterI*         writer;
+		Error*           err;
+		const uintptr_t* stack;
+		int32_t          total;
+	};
+
+	static void writeCallstackFrame(void* _userData, uint32_t _index, const StringView& _filePath, uint32_t _line, const StringView& _function)
+	{
+		WriteCallstack& wc = *(WriteCallstack*)_userData;
+
+		if (!wc.err->isOk() )
+		{
+			return;
+		}
+
+		const StringView filePath = strTail(_filePath.isEmpty() ? StringView("<Unknown?>") : _filePath, kWidth);
+		const StringView function = _function.isEmpty() ? StringView("<Unknown?>") : _function;
+
+		wc.total += write(wc.writer, wc.err
+			, "\t%2d: %-*S % 6d  %*p  %S\n"
+			, _index
+			, kWidth
+			, &filePath
+			, 0 == _line ? -1 : int32_t(_line)
+			, kWidthPc
+			, wc.stack[_index]
+			, &function
+			);
+	}
+
+	int32_t writeCallstack(WriterI* _writer, const uintptr_t* _stack, uint32_t _num, Error* _err)
+	{
+		WriteCallstack wc = { _writer, _err, _stack, 0 };
+
+		wc.total += write(_writer, _err, "Callstack (%d):\n", _num);
+		wc.total += write(_writer, _err, "\t #: %-*s   Line  %-*s  Function ---\n", kWidth, "File ---", kWidthPc, "PC ---");
+
+		resolveCallstack(_stack, _num, writeCallstackFrame, &wc);
+
+		return wc.total;
+	}
 
 	void debugOutputCallstack(uint32_t _skip)
 	{
 		char temp[8192];
 		StaticMemoryBlockWriter smb(temp, BX_COUNTOF(temp) );
 
-		uintptr_t stack[32];
+		uintptr_t stack[kMaxCallStackFrames];
 		const uint32_t  num = getCallStackExact(_skip + 1 /* skip self */, BX_COUNTOF(stack), stack);
 		const int32_t total = writeCallstack(&smb, stack, num, ErrorIgnore{});
 
@@ -1440,7 +1719,10 @@ namespace bx
 		{ /* EXCEPTION_INT_DIVIDE_BY_ZERO    */ 0xc0000094u, "Integer divide by zero."    },
 		{ /* EXCEPTION_PRIV_INSTRUCTION      */ 0xc0000096u, "Privileged instruction."    },
 		{ /* EXCEPTION_STACK_OVERFLOW        */ 0xc00000fdu, "Stack overflow."            },
+		{ /* STATUS_HEAP_CORRUPTION          */ 0xc0000374u, "Heap corruption."           },
 	};
+
+	constexpr uint32_t kExceptionHeapCorruption = 0xc0000374u;
 
 	struct ExceptionRecord
 	{
@@ -1462,6 +1744,8 @@ namespace bx
 
 	typedef uint32_t (__stdcall* TopLevelExceptionFilterFn)(ExceptionPointers* _exceptionInfo);
 	typedef TopLevelExceptionFilterFn (__stdcall* SetUnhandledExceptionFilterFn)(TopLevelExceptionFilterFn _topLevelExceptionFilter);
+	using VectoredExceptionHandlerFn    = int32_t (__stdcall*)(ExceptionPointers* _exceptionInfo);
+	using AddVectoredExceptionHandlerFn = void* (__stdcall*)(uint32_t _first, VectoredExceptionHandlerFn _handler);
 
 #if BX_CRT_MSVC || BX_CRT_MINGW
 	template<uint16_t MaxCapacityT>
@@ -1579,6 +1863,14 @@ namespace bx
 					setUnhandledExceptionFilter(topLevelExceptionFilter);
 				}
 
+				// Heap corruption ends the process without the unhandled exception filter.
+				AddVectoredExceptionHandlerFn addVectoredExceptionHandler = bx::dlsym<AddVectoredExceptionHandlerFn>(kernel32Dll, "AddVectoredExceptionHandler");
+
+				if (NULL != addVectoredExceptionHandler)
+				{
+					addVectoredExceptionHandler(1, vectoredExceptionHandler);
+				}
+
 				bx::dlclose(kernel32Dll);
 			}
 
@@ -1613,6 +1905,19 @@ namespace bx
 			signal(SIGABRT, abortSignalHandler);
 		}
 
+		static int32_t __stdcall vectoredExceptionHandler(ExceptionPointers* _info)
+		{
+			static uint32_t s_reported = 0;
+
+			if (kExceptionHeapCorruption == _info->exceptionRecord->exceptionCode
+			&&  0 == atomicExchange<uint32_t>(&s_reported, 1) )
+			{
+				topLevelExceptionFilter(_info);
+			}
+
+			return 0 /* EXCEPTION_CONTINUE_SEARCH */;
+		}
+
 		static uint32_t __stdcall topLevelExceptionFilter(ExceptionPointers* _info)
 		{
 			const char* name = "Unknown signal?";
@@ -1630,7 +1935,17 @@ namespace bx
 				}
 			}
 
-			if (assertFunction(Location("Exception Handler", UINT32_MAX), 7 /* topLevelExceptionFilter function + 6 deep stack of OS exception handler */
+			uintptr_t stack[kMaxCallStackFrames];
+			const uint32_t num = getCallStackExact(0, BX_COUNTOF(stack), stack);
+
+			uint32_t skip = 0;
+			while (skip < num
+			&&     _info->exceptionRecord->exceptionAddress != stack[skip])
+			{
+				++skip;
+			}
+
+			if (assertFunction(Location("Exception Handler", UINT32_MAX), num == skip ? 0 : skip
 				, "%s Exception Code %x"
 				, name
 				, _info->exceptionRecord->exceptionCode
@@ -1674,11 +1989,10 @@ namespace bx
 		constexpr uint32_t kErrorContextBlockSize  = 1u << kErrorContextBlockShift;
 		constexpr uint32_t kErrorContextNumBlocks  = BX_CONFIG_ERROR_CONTEXT_RING_SIZE >> kErrorContextBlockShift;
 		constexpr uint32_t kErrorContextMaxBlocks  = BX_CONFIG_ERROR_CONTEXT_MAX_SIZE  >> kErrorContextBlockShift;
-		constexpr uint32_t kErrorContextMaxFrames  = 32;
 
 		struct ErrorContextHeader
 		{
-			uintptr_t frames[kErrorContextMaxFrames];
+			uintptr_t frames[kMaxCallStackFrames];
 			uint32_t  numFrames;
 			uint32_t  numBlocks;
 		};
@@ -1744,7 +2058,7 @@ namespace bx
 		m_start = reserveErrorContext(numBlocks);
 
 		ErrorContextHeader* header = (ErrorContextHeader*)errorContextBlock(m_start);
-		header->numFrames = getCallStackFast(_skip + 1 /* skip self */, kErrorContextMaxFrames, header->frames);
+		header->numFrames = getCallStackFast(_skip + 1 /* skip self */, kMaxCallStackFrames, header->frames);
 		header->numBlocks = numBlocks;
 
 		m_err   = _err;
@@ -1812,7 +2126,7 @@ namespace bx
 
 		if (_callstack)
 		{
-			total += writeCallstack(_writer, header->frames, min(header->numFrames, kErrorContextMaxFrames), _err);
+			total += writeCallstack(_writer, header->frames, min(header->numFrames, kMaxCallStackFrames), _err);
 		}
 
 		return total;

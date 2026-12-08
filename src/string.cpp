@@ -1149,7 +1149,7 @@ namespace bx
 		static int32_t write(WriterI* _writer, const void* _ptr, const Param& _param, Error* _err)
 		{
 			char str[35] = "0x";
-			int32_t len = toString(str + 2, sizeof(str) - 2, uint32_t(uintptr_t(_ptr) ), 16);
+			int32_t len = toString(str + 2, sizeof(str) - 2, uint64_t(uintptr_t(_ptr) ), 16);
 
 			if (len == 0)
 			{

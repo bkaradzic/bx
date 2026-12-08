@@ -272,7 +272,7 @@ namespace bx
 
 	ReaderI* getStdIn()
 	{
-		static FileReaderImpl s_stdIn(stdout);
+		static FileReaderImpl s_stdIn(stdin);
 		return &s_stdIn;
 	}
 

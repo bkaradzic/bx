@@ -1236,13 +1236,23 @@ function strip()
 	configuration { "linux-* or rpi", "Release" }
 		postbuildcommands {
 			"$(SILENT) echo Stripping symbols.",
-			"$(SILENT) strip -s \"$(TARGET)\""
+			"$(SILENT) objcopy --only-keep-debug \"$(TARGET)\" \"$(TARGET).debug\"",
+			"$(SILENT) strip -s \"$(TARGET)\"",
+			"$(SILENT) objcopy --add-gnu-debuglink=\"$(TARGET).debug\" \"$(TARGET)\""
+		}
+
+	configuration { "osx-*", "Release" }
+		postbuildcommands {
+			"$(SILENT) echo Generating debug symbols.",
+			"$(SILENT) dsymutil \"$(TARGET)\" -o \"$(TARGET).dSYM\""
 		}
 
 	configuration { "mingw*", "Release" }
 		postbuildcommands {
 			"$(SILENT) echo Stripping symbols.",
-			"$(SILENT) $(MINGW)/bin/strip -s \"$(TARGET)\""
+			"$(SILENT) $(MINGW)/bin/objcopy --only-keep-debug \"$(TARGET)\" \"$(TARGET).debug\"",
+			"$(SILENT) $(MINGW)/bin/strip -s \"$(TARGET)\"",
+			"$(SILENT) $(MINGW)/bin/objcopy --add-gnu-debuglink=\"$(TARGET).debug\" \"$(TARGET)\""
 		}
 
 	configuration { "riscv" }

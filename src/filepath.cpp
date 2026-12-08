@@ -218,7 +218,7 @@ namespace bx
 		const int32_t num = fromUtf16(_out, int32_t(*_inOutSize), (const uint16_t*)tmp);
 		*_inOutSize = 0 != num ? num-1 : fromUtf16(NULL, 0, (const uint16_t*)tmp)-1;
 		return 0 != num;
-#elif BX_PLATFORM_LINUX
+#elif BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX
 		char tmp[64];
 		snprintf(tmp, sizeof(tmp), "/proc/%d/exe", getpid() );
 		ssize_t result = readlink(tmp, _out, *_inOutSize);
