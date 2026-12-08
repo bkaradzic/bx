@@ -7,48 +7,156 @@
 
 namespace bx
 {
-	static void quickSortR(void* _pivot, void* _data, uint32_t _num, uint32_t _stride, const ComparisonFn _fn)
+	namespace
 	{
-		if (2 > _num)
+		struct SortRange
 		{
-			return;
+			uint8_t* data;
+			uint32_t num;
+		};
+
+		void* sortMedianOf3(void* _aa, void* _bb, void* _cc, const ComparisonFn _fn)
+		{
+			if (0 > _fn(_aa, _bb) )
+			{
+				if (0 > _fn(_bb, _cc) )
+				{
+					return _bb;
+				}
+
+				return 0 > _fn(_aa, _cc) ? _cc : _aa;
+			}
+
+			if (0 > _fn(_aa, _cc) )
+			{
+				return _aa;
+			}
+
+			return 0 > _fn(_bb, _cc) ? _cc : _bb;
 		}
 
-		memCopy(_pivot, _data, _stride);
-
-		uint8_t* data = (uint8_t*)_data;
-
-		uint32_t ll = 0;
-		uint32_t gg = 1;
-
-		for (uint32_t ii = 1; ii < _num;)
+		void sortSwapRange(uint8_t* _aa, uint8_t* _bb, uint32_t _num, uint32_t _stride)
 		{
-			int32_t result = _fn(&data[ii*_stride], _pivot);
-			if (0 > result)
+			for (uint32_t ii = 0; ii < _num; ++ii)
 			{
-				swap(&data[ll*_stride], &data[ii*_stride], _stride);
-				++ll;
-			}
-			else if (0 == result)
-			{
-				swap(&data[gg*_stride], &data[ii*_stride], _stride);
-				++gg;
-				++ii;
-			}
-			else
-			{
-				++ii;
+				swap(&_aa[ii*_stride], &_bb[ii*_stride], _stride);
 			}
 		}
 
-		quickSortR(_pivot, &data[0         ], ll,      _stride, _fn);
-		quickSortR(_pivot, &data[gg*_stride], _num-gg, _stride, _fn);
-	}
+	} // namespace
 
 	void quickSort(void* _data, uint32_t _num, uint32_t _stride, const ComparisonFn _fn)
 	{
-		uint8_t* pivot = (uint8_t*)BX_STACK_ALLOC(_stride);
-		quickSortR(pivot, _data, _num, _stride, _fn);
+		constexpr uint32_t kMaxDepth   = 32;
+		constexpr uint32_t kNintherMin = 40;
+		SortRange stack[kMaxDepth];
+		uint32_t depth = 0;
+
+		uint8_t* data = (uint8_t*)_data;
+		uint32_t num  = _num;
+
+		for (;;)
+		{
+			if (2 > num)
+			{
+				if (0 == depth)
+				{
+					return;
+				}
+
+				--depth;
+				data = stack[depth].data;
+				num  = stack[depth].num;
+				continue;
+			}
+
+			uint8_t* first  = data;
+			uint8_t* middle = &data[(num/2)*_stride];
+			uint8_t* last   = &data[(num-1)*_stride];
+
+			if (kNintherMin < num)
+			{
+				const uint32_t step = (num/8)*_stride;
+				first  = (uint8_t*)sortMedianOf3(first,         first + step,  first + 2*step, _fn);
+				middle = (uint8_t*)sortMedianOf3(middle - step, middle,        middle + step,  _fn);
+				last   = (uint8_t*)sortMedianOf3(last - 2*step, last - step,   last,           _fn);
+			}
+
+			uint8_t* median = (uint8_t*)sortMedianOf3(first, middle, last, _fn);
+			swap(data, median, _stride);
+
+			uint32_t pa = 1;
+			uint32_t pb = 1;
+			uint32_t pc = num - 1;
+			uint32_t pd = num - 1;
+
+			for (;;)
+			{
+				for (; pb <= pc; ++pb)
+				{
+					const int32_t result = _fn(&data[pb*_stride], data);
+
+					if (0 < result)
+					{
+						break;
+					}
+
+					if (0 == result)
+					{
+						swap(&data[pa*_stride], &data[pb*_stride], _stride);
+						++pa;
+					}
+				}
+
+				for (; pb <= pc; --pc)
+				{
+					const int32_t result = _fn(&data[pc*_stride], data);
+
+					if (0 > result)
+					{
+						break;
+					}
+
+					if (0 == result)
+					{
+						swap(&data[pc*_stride], &data[pd*_stride], _stride);
+						--pd;
+					}
+				}
+
+				if (pb > pc)
+				{
+					break;
+				}
+
+				swap(&data[pb*_stride], &data[pc*_stride], _stride);
+				++pb;
+				--pc;
+			}
+
+			const uint32_t numLower     = pb - pa;
+			const uint32_t numUpper     = pd - pc;
+			const uint32_t numMoveLower = min(pa, numLower);
+			const uint32_t numMoveUpper = min(numUpper, num - pd - 1);
+
+			sortSwapRange(data,              &data[(pb  - numMoveLower)*_stride], numMoveLower, _stride);
+			sortSwapRange(&data[pb*_stride], &data[(num - numMoveUpper)*_stride], numMoveUpper, _stride);
+
+			const SortRange lower      = { data,                           numLower };
+			const SortRange upper      = { &data[(num - numUpper)*_stride], numUpper };
+			const bool      lowerFirst = lower.num < upper.num;
+			const SortRange later      = lowerFirst ? upper : lower;
+			const SortRange now        = lowerFirst ? lower : upper;
+
+			if (2 <= later.num)
+			{
+				BX_ASSERT(depth < kMaxDepth, "quickSort: ranges nested deeper than %d.", kMaxDepth);
+				stack[depth++] = later;
+			}
+
+			data = now.data;
+			num  = now.num;
+		}
 	}
 
 	bool isSorted(const void* _data, uint32_t _num, uint32_t _stride, const ComparisonFn _fn)

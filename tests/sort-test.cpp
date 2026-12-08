@@ -5,6 +5,7 @@
 
 #include "test.h"
 #include <bx/bx.h>
+#include <bx/math.h>
 #include <bx/sort.h>
 #include <bx/string.h>
 #include <bx/rng.h>
@@ -47,6 +48,77 @@ TEST_CASE("quickSort", "[sort]")
 	}
 
 	REQUIRE(bx::isSorted(byte, BX_COUNTOF(byte) ) );
+}
+
+namespace
+{
+	constexpr uint32_t kNumSortValues = 1<<16;
+
+	uint32_t s_numCompares;
+
+	int32_t compareCounted(const void* _lhs, const void* _rhs)
+	{
+		++s_numCompares;
+		return bx::compareAscending<uint32_t>(_lhs, _rhs);
+	}
+
+	void fillSortValues(uint32_t* _values, uint32_t _num, uint32_t _pattern)
+	{
+		bx::RngMwc rng;
+
+		for (uint32_t ii = 0; ii < _num; ++ii)
+		{
+			switch (_pattern)
+			{
+			case 0:  _values[ii] = ii;                                     break;
+			case 1:  _values[ii] = _num - ii;                              break;
+			case 2:  _values[ii] = 7;                                      break;
+			case 3:  _values[ii] = ii < _num/2 ? ii : _num - ii;           break;
+			case 4:  _values[ii] = rng.gen() % 16;                         break;
+			default: _values[ii] = rng.gen();                              break;
+			}
+		}
+	}
+
+} // namespace
+
+TEST_CASE("quickSort sorted, reversed, equal, organ pipe, few distinct and random: n log n compares, no deep recursion", "[sort]")
+{
+	static uint32_t s_values[kNumSortValues];
+
+	const char* patterns[] = { "sorted", "reversed", "equal", "organ pipe", "few distinct", "random" };
+
+	for (uint32_t pattern = 0; pattern < BX_COUNTOF(patterns); ++pattern)
+	{
+		fillSortValues(s_values, kNumSortValues, pattern);
+
+		s_numCompares = 0;
+		bx::quickSort(s_values, kNumSortValues, sizeof(uint32_t), compareCounted);
+
+		INFO(patterns[pattern] << ": " << s_numCompares << " compares");
+		REQUIRE(bx::isSorted(s_values, kNumSortValues) );
+		CHECK(s_numCompares < 4*kNumSortValues*bx::floorLog2(kNumSortValues) );
+	}
+}
+
+TEST_CASE("quickSort-bench", "[.][!benchmark]")
+{
+	static uint32_t s_source[kNumSortValues];
+	static uint32_t s_values[kNumSortValues];
+
+	const char* patterns[] = { "sorted", "reversed", "equal", "organ pipe", "few distinct", "random" };
+
+	for (uint32_t pattern = 0; pattern < BX_COUNTOF(patterns); ++pattern)
+	{
+		fillSortValues(s_source, kNumSortValues, pattern);
+
+		BENCHMARK(patterns[pattern])
+		{
+			bx::memCopy(s_values, s_source, sizeof(s_values) );
+			bx::quickSort(s_values, kNumSortValues);
+			return s_values[kNumSortValues/2];
+		};
+	}
 }
 
 namespace
