@@ -62,6 +62,34 @@ TEST_CASE("halfTo/FromFloat", "[simd_t]")
 	}
 }
 
+TEST_CASE("halfFromFloat rounding", "[simd_t]")
+{
+	struct { uint32_t f; uint16_t h; } const rows[] =
+	{
+		{ 0x3f801000, 0x3c00 },
+		{ 0x3f803000, 0x3c02 },
+		{ 0x3f801001, 0x3c01 },
+		{ 0x477fe000, 0x7bff },
+		{ 0x477ff000, 0x7c00 },
+		{ 0x47900000, 0x7c00 },
+		{ 0xc7900000, 0xfc00 },
+		{ 0x7f800000, 0x7c00 },
+		{ 0x33000000, 0x0000 },
+		{ 0x33000001, 0x0001 },
+		{ 0x33c00000, 0x0002 },
+		{ 0x387ff000, 0x0400 },
+		{ 0x03d00000, 0x0000 },
+		{ 0x7f800001, 0x7e00 },
+		{ 0xffc00000, 0xfe00 },
+	};
+
+	for (const auto& row : rows)
+	{
+		REQUIRE(row.h == bx::halfFromFloat(bx::bitCast<float>(row.f) ) );
+		REQUIRE(row.h == uint16_t(bx::simd_f16_fromf32(bx::simd32_splat(row.f) ).u32) );
+	}
+}
+
 TEST_CASE("uint32_testpow2", "[simd_t]")
 {
 	uint32_t shift = 0;
