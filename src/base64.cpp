@@ -33,14 +33,14 @@ namespace bx
 				value['0' + ii] = uint8_t(52 + ii);
 			}
 
-			value['+']  = 62;
-			value['/']  = 63;
-			value['=']  = kBase64Pad;
-			value[' ']  = kBase64Space;
-			value['\t'] = kBase64Space;
-			value['\n'] = kBase64Space;
-			value['\f'] = kBase64Space;
-			value['\r'] = kBase64Space;
+			value[uint8_t('+')]  = 62;
+			value[uint8_t('/')]  = 63;
+			value[uint8_t('=')]  = kBase64Pad;
+			value[uint8_t(' ')]  = kBase64Space;
+			value[uint8_t('\t')] = kBase64Space;
+			value[uint8_t('\n')] = kBase64Space;
+			value[uint8_t('\f')] = kBase64Space;
+			value[uint8_t('\r')] = kBase64Space;
 		}
 
 		uint8_t value[256];
