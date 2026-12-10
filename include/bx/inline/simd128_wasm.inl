@@ -725,7 +725,9 @@ namespace bx
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_sels(simd128_wasm_t _test, simd128_wasm_t _a, simd128_wasm_t _b)
 	{
-		return wasm_v128_bitselect(_a, _b, _test);
+		const simd128_wasm_t mask   = wasm_i32x4_shr(_test, 31);
+		const simd128_wasm_t result = wasm_v128_bitselect(_a, _b, mask);
+		return result;
 	}
 
 	template<>
@@ -1080,6 +1082,164 @@ namespace bx
 	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_srl(simd128_wasm_t _a, int _count)
 	{
 		return wasm_u64x2_shr(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_neg(simd128_wasm_t _a)
+	{
+		return wasm_i64x2_neg(_a);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_cmplt(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		const v128_t flip   = wasm_i64x2_splat(INT64_MIN);
+		const v128_t af     = wasm_v128_xor(_a, flip);
+		const v128_t bf     = wasm_v128_xor(_b, flip);
+		const v128_t result = wasm_i64x2_lt(af, bf);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_cmpgt(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		const v128_t flip   = wasm_i64x2_splat(INT64_MIN);
+		const v128_t af     = wasm_v128_xor(_a, flip);
+		const v128_t bf     = wasm_v128_xor(_b, flip);
+		const v128_t result = wasm_i64x2_gt(af, bf);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_min(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_u64_min_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_sra(simd128_wasm_t _a, int _count)
+	{
+		return wasm_i64x2_shr(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_srl(simd128_wasm_t _a, simd128_wasm_t _count)
+	{
+		return simd_x64_srl_ni<simd128_wasm_t>(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_sll(simd128_wasm_t _a, simd128_wasm_t _count)
+	{
+		return simd_x64_sll_ni<simd128_wasm_t>(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_sra(simd128_wasm_t _a, simd128_wasm_t _count)
+	{
+		return simd_x64_sra_ni<simd128_wasm_t>(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_abs(simd128_wasm_t _a)
+	{
+		return wasm_i64x2_abs(_a);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_mul(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return wasm_i64x2_mul(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_cmpeq(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return wasm_i64x2_eq(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_cmplt(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return wasm_i64x2_lt(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_cmpgt(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return wasm_i64x2_gt(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_min(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_i64_min_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_max(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_i64_max_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_clamp(simd128_wasm_t _a, simd128_wasm_t _min, simd128_wasm_t _max)
+	{
+		return simd_i64_clamp_ni(_a, _min, _max);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_max(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_u64_max_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_clamp(simd128_wasm_t _a, simd128_wasm_t _min, simd128_wasm_t _max)
+	{
+		return simd_u64_clamp_ni(_a, _min, _max);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_div(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_i64_div_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_mod(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_i64_mod_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_div(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_u64_div_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_u64_mod(simd128_wasm_t _a, simd128_wasm_t _b)
+	{
+		return simd_u64_mod_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_i64_itof(simd128_wasm_t _a)
+	{
+		return simd_i64_itof_ni(_a);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_f64_ftoi_trunc(simd128_wasm_t _a)
+	{
+		return simd_f64_ftoi_trunc_ni(_a);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_f64_ftoi_round(simd128_wasm_t _a)
+	{
+		return simd_f64_ftoi_round_ni(_a);
 	}
 
 } // namespace bx

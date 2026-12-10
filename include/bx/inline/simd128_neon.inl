@@ -1232,21 +1232,29 @@ namespace bx
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_f64_madd(simd128_neon_t _a, simd128_neon_t _b, simd128_neon_t _c)
 	{
+#if BX_CONFIG_FMA
 		const float64x2_t a      = vreinterpretq_f64_f32(_a);
 		const float64x2_t b      = vreinterpretq_f64_f32(_b);
 		const float64x2_t c      = vreinterpretq_f64_f32(_c);
-		const float64x2_t result = vmlaq_f64(c, a, b);
+		const float64x2_t result = vfmaq_f64(c, a, b);
 		return vreinterpretq_f32_f64(result);
+#else
+		return simd_f64_madd_ni(_a, _b, _c);
+#endif // BX_CONFIG_FMA
 	}
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_f64_nmsub(simd128_neon_t _a, simd128_neon_t _b, simd128_neon_t _c)
 	{
+#if BX_CONFIG_FMA
 		const float64x2_t a      = vreinterpretq_f64_f32(_a);
 		const float64x2_t b      = vreinterpretq_f64_f32(_b);
 		const float64x2_t c      = vreinterpretq_f64_f32(_c);
 		const float64x2_t result = vfmsq_f64(c, a, b);
 		return vreinterpretq_f32_f64(result);
+#else
+		return simd_f64_nmsub_ni(_a, _b, _c);
+#endif // BX_CONFIG_FMA
 	}
 
 	template<>
@@ -1453,13 +1461,33 @@ namespace bx
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_f64_madd(simd128_neon_t _a, simd128_neon_t _b, simd128_neon_t _c)
 	{
+#if BX_CONFIG_FMA
+		double a[2], b[2], c[2], r[2];
+		vst1q_f32((float*)a, _a);
+		vst1q_f32((float*)b, _b);
+		vst1q_f32((float*)c, _c);
+		r[0] = __builtin_fma(a[0], b[0], c[0]);
+		r[1] = __builtin_fma(a[1], b[1], c[1]);
+		return vld1q_f32((const float*)r);
+#else
 		return simd_f64_madd_ni(_a, _b, _c);
+#endif // BX_CONFIG_FMA
 	}
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_f64_nmsub(simd128_neon_t _a, simd128_neon_t _b, simd128_neon_t _c)
 	{
+#if BX_CONFIG_FMA
+		double a[2], b[2], c[2], r[2];
+		vst1q_f32((float*)a, _a);
+		vst1q_f32((float*)b, _b);
+		vst1q_f32((float*)c, _c);
+		r[0] = __builtin_fma(-a[0], b[0], c[0]);
+		r[1] = __builtin_fma(-a[1], b[1], c[1]);
+		return vld1q_f32((const float*)r);
+#else
 		return simd_f64_nmsub_ni(_a, _b, _c);
+#endif // BX_CONFIG_FMA
 	}
 
 	template<>
@@ -1650,19 +1678,250 @@ namespace bx
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_sll(simd128_neon_t _a, int _count)
 	{
-		const uint64x2_t a      = vreinterpretq_u64_f32(_a);
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
 		const int64x2_t  shift  = vdupq_n_s64(_count);
-		const uint64x2_t result = vshlq_u64(a, shift);
+		const uint64x2_t result = vshlq_u64(aa, shift);
 		return vreinterpretq_f32_u64(result);
 	}
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_srl(simd128_neon_t _a, int _count)
 	{
-		const uint64x2_t a      = vreinterpretq_u64_f32(_a);
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
 		const int64x2_t  shift  = vdupq_n_s64(-_count);
-		const uint64x2_t result = vshlq_u64(a, shift);
+		const uint64x2_t result = vshlq_u64(aa, shift);
 		return vreinterpretq_f32_u64(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_neg(simd128_neon_t _a)
+	{
+#if BX_ARCH_64BIT
+		const int64x2_t aa     = vreinterpretq_s64_f32(_a);
+		const int64x2_t result = vnegq_s64(aa);
+		return vreinterpretq_f32_s64(result);
+#else
+		return simd_i64_neg_ni(_a);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_cmplt(simd128_neon_t _a, simd128_neon_t _b)
+	{
+#if BX_ARCH_64BIT
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
+		const uint64x2_t bb     = vreinterpretq_u64_f32(_b);
+		const uint64x2_t result = vcltq_u64(aa, bb);
+		return vreinterpretq_f32_u64(result);
+#else
+		return simd_u64_cmplt_ni(_a, _b);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_cmpgt(simd128_neon_t _a, simd128_neon_t _b)
+	{
+#if BX_ARCH_64BIT
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
+		const uint64x2_t bb     = vreinterpretq_u64_f32(_b);
+		const uint64x2_t result = vcgtq_u64(aa, bb);
+		return vreinterpretq_f32_u64(result);
+#else
+		return simd_u64_cmpgt_ni(_a, _b);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_min(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_u64_min_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_sra(simd128_neon_t _a, int _count)
+	{
+		const int64x2_t aa     = vreinterpretq_s64_f32(_a);
+		const int64x2_t shift  = vdupq_n_s64(-_count);
+		const int64x2_t result = vshlq_s64(aa, shift);
+		return vreinterpretq_f32_s64(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_sll(simd128_neon_t _a, simd128_neon_t _count)
+	{
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
+		const int64x2_t  count  = vreinterpretq_s64_f32(_count);
+		const uint64x2_t result = vshlq_u64(aa, count);
+		return vreinterpretq_f32_u64(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_srl(simd128_neon_t _a, simd128_neon_t _count)
+	{
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
+		const int64x2_t  count  = vreinterpretq_s64_f32(_count);
+		const int64x2_t  zero   = vdupq_n_s64(0);
+		const int64x2_t  cneg   = vsubq_s64(zero, count);
+		const uint64x2_t result = vshlq_u64(aa, cneg);
+		return vreinterpretq_f32_u64(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_sra(simd128_neon_t _a, simd128_neon_t _count)
+	{
+		const int64x2_t aa     = vreinterpretq_s64_f32(_a);
+		const int64x2_t count  = vreinterpretq_s64_f32(_count);
+		const int64x2_t zero   = vdupq_n_s64(0);
+		const int64x2_t cneg   = vsubq_s64(zero, count);
+		const int64x2_t result = vshlq_s64(aa, cneg);
+		return vreinterpretq_f32_s64(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_abs(simd128_neon_t _a)
+	{
+#if BX_ARCH_64BIT
+		const int64x2_t aa     = vreinterpretq_s64_f32(_a);
+		const int64x2_t result = vabsq_s64(aa);
+		return vreinterpretq_f32_s64(result);
+#else
+		return simd_i64_abs_ni(_a);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_cmpeq(simd128_neon_t _a, simd128_neon_t _b)
+	{
+#if BX_ARCH_64BIT
+		const uint64x2_t aa     = vreinterpretq_u64_f32(_a);
+		const uint64x2_t bb     = vreinterpretq_u64_f32(_b);
+		const uint64x2_t result = vceqq_u64(aa, bb);
+		return vreinterpretq_f32_u64(result);
+#else
+		return simd_i64_cmpeq_ni(_a, _b);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_cmplt(simd128_neon_t _a, simd128_neon_t _b)
+	{
+#if BX_ARCH_64BIT
+		const int64x2_t  aa     = vreinterpretq_s64_f32(_a);
+		const int64x2_t  bb     = vreinterpretq_s64_f32(_b);
+		const uint64x2_t result = vcltq_s64(aa, bb);
+		return vreinterpretq_f32_u64(result);
+#else
+		return simd_i64_cmplt_ni(_a, _b);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_cmpgt(simd128_neon_t _a, simd128_neon_t _b)
+	{
+#if BX_ARCH_64BIT
+		const int64x2_t  aa     = vreinterpretq_s64_f32(_a);
+		const int64x2_t  bb     = vreinterpretq_s64_f32(_b);
+		const uint64x2_t result = vcgtq_s64(aa, bb);
+		return vreinterpretq_f32_u64(result);
+#else
+		return simd_i64_cmpgt_ni(_a, _b);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_itof(simd128_neon_t _a)
+	{
+#if BX_ARCH_64BIT
+		const int64x2_t   aa     = vreinterpretq_s64_f32(_a);
+		const float64x2_t result = vcvtq_f64_s64(aa);
+		return vreinterpretq_f32_f64(result);
+#else
+		return simd_i64_itof_ni(_a);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_f64_ftoi_trunc(simd128_neon_t _a)
+	{
+#if BX_ARCH_64BIT
+		const float64x2_t aa     = vreinterpretq_f64_f32(_a);
+		const int64x2_t   result = vcvtq_s64_f64(aa);
+		return vreinterpretq_f32_s64(result);
+#else
+		return simd_f64_ftoi_trunc_ni(_a);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_f64_ftoi_round(simd128_neon_t _a)
+	{
+#if BX_ARCH_64BIT
+		const float64x2_t aa     = vreinterpretq_f64_f32(_a);
+		const int64x2_t   result = vcvtnq_s64_f64(aa);
+		return vreinterpretq_f32_s64(result);
+#else
+		return simd_f64_ftoi_round_ni(_a);
+#endif // BX_ARCH_64BIT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_mul(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_u64_mul_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_min(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_i64_min_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_max(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_i64_max_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_clamp(simd128_neon_t _a, simd128_neon_t _min, simd128_neon_t _max)
+	{
+		return simd_i64_clamp_ni(_a, _min, _max);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_max(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_u64_max_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_clamp(simd128_neon_t _a, simd128_neon_t _min, simd128_neon_t _max)
+	{
+		return simd_u64_clamp_ni(_a, _min, _max);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_div(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_i64_div_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_i64_mod(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_i64_mod_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_div(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_u64_div_ni(_a, _b);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_u64_mod(simd128_neon_t _a, simd128_neon_t _b)
+	{
+		return simd_u64_mod_ni(_a, _b);
 	}
 
 } // namespace bx

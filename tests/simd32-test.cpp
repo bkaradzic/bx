@@ -70,7 +70,7 @@ TEST_CASE("toHalf/fromHalf", "[simd_t]")
 
 TEST_CASE("toHalf rounding", "[simd_t]")
 {
-	struct { uint32_t f; uint16_t h; } const rows[] =
+	struct { uint32_t bits; uint16_t half; } const rows[] =
 	{
 		{ 0x3f801000, 0x3c00 },
 		{ 0x3f803000, 0x3c02 },
@@ -91,15 +91,44 @@ TEST_CASE("toHalf rounding", "[simd_t]")
 
 	for (const auto& row : rows)
 	{
-		REQUIRE(row.h == bx::toHalf(bx::bitCast<float>(row.f) ) );
-		REQUIRE(row.h == uint16_t(bx::simd_f16_fromf32(bx::simd32_splat(row.f) ).u32) );
-		REQUIRE(row.h == bx::toHalf(double(bx::bitCast<float>(row.f) ) ) );
+		REQUIRE(row.half == bx::toHalf(bx::bitCast<float>(row.bits) ) );
+		REQUIRE(row.half == uint16_t(bx::simd_f16_fromf32(bx::simd32_splat(row.bits) ).u32) );
+		REQUIRE(row.half == bx::toHalf(double(bx::bitCast<float>(row.bits) ) ) );
+	}
+}
+
+TEST_CASE("fromHalf double", "[simd_t]")
+{
+	for (uint32_t ii = 0; ii < 0x10000; ++ii)
+	{
+		const uint16_t half = uint16_t(ii);
+		const uint64_t sign = uint64_t(half & 0x8000) << 48;
+		const uint64_t exponent = (half >> 10) & 0x1f;
+		const uint64_t mantissa = half & 0x3ff;
+
+		uint64_t bits = sign;
+
+		if (31 == exponent)
+		{
+			bits |= bx::kDoubleExponentMask | (mantissa << 42);
+		}
+		else if (0 != exponent)
+		{
+			bits |= ( (exponent + 1008) << 52) | (mantissa << 42);
+		}
+		else if (0 != mantissa)
+		{
+			const double value = bx::ldexp(double(mantissa), -24);
+			bits |= bx::bitCast<uint64_t>(value);
+		}
+
+		REQUIRE(bits == bx::bitCast<uint64_t>(bx::fromHalf<double>(half) ) );
 	}
 }
 
 TEST_CASE("toHalf double rounding", "[simd_t]")
 {
-	struct { uint64_t d; uint16_t h; } const rows[] =
+	struct { uint64_t bits; uint16_t half; } const rows[] =
 	{
 		{ UINT64_C(0x3ff0020000000000), 0x3c00 },
 		{ UINT64_C(0x3ff0020000010000), 0x3c01 },
@@ -124,13 +153,13 @@ TEST_CASE("toHalf double rounding", "[simd_t]")
 
 	for (const auto& row : rows)
 	{
-		REQUIRE(row.h == bx::toHalf(bx::bitCast<double>(row.d) ) );
+		REQUIRE(row.half == bx::toHalf(bx::bitCast<double>(row.bits) ) );
 	}
 
 	for (uint64_t ii = 0; ii < UINT64_C(0x100000000); ii += 0x1001)
 	{
-		const float f = bx::bitCast<float>(uint32_t(ii) );
-		REQUIRE(bx::toHalf(f) == bx::toHalf(double(f) ) );
+		const float value = bx::bitCast<float>(uint32_t(ii) );
+		REQUIRE(bx::toHalf(value) == bx::toHalf(double(value) ) );
 	}
 }
 

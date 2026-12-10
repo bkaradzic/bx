@@ -55,6 +55,9 @@ static void printBuildInfo()
 #	if BX_SIMD_SSE
 		", SSE"
 #	endif // BX_SIMD_SSE
+#	if BX_SIMD_WASM
+		", Wasm"
+#	endif // BX_SIMD_WASM
 #endif // BX_SIMD_SUPPORTED
 
 		", Date: " __DATE__

@@ -1105,7 +1105,7 @@ static void intParityAll()
 	intParity1<Ty>("utof",       [](Ty a      ) { return simd_u32_utof(a);       }, [](uint32_t a) { return bx::bitCast<uint32_t>(float(a) ); }, false);
 	intParity1<Ty>("ftoi_sat",   [](Ty a      ) { return simd_f32_ftoi_sat(a);   }, [](uint32_t a) { return uint32_t(refFtoiSat(bx::bitCast<float>(a) ) ); }, true);
 	intParity1<Ty>("ftou_sat",   [](Ty a      ) { return simd_f32_ftou_sat(a);   }, [](uint32_t a) { return refFtouSat(bx::bitCast<float>(a) ); }, true);
-	intParity1<Ty>("f16_fromf32",[](Ty a      ) { return simd_f16_fromf32(a);    }, [](uint32_t a) { return uint32_t(bx::toHalf(bx::bitCast<float>(a) ) ); }, true);
+	intParity1<Ty>("f16_fromf32",[](Ty _a      ) { return simd_f16_fromf32(_a);    }, [](uint32_t _a) { return uint32_t(bx::toHalf(bx::bitCast<float>(_a) ) ); }, true);
 	intParity1<Ty>("f16_tof32",  [](Ty a      ) { return simd_f16_tof32(a);      }, [](uint32_t a) { return bx::simd_f16_tof32_ni(bx::simd32_splat(a & 0xffff) ).u32; }, false);
 }
 
@@ -1117,11 +1117,11 @@ TEST_CASE("simd_int_scalar_parity", "[simd]")
 
 static uint64_t u64Input(bx::RngMwc& _rng)
 {
-	const uint32_t r  = _rng.gen();
-	const uint64_t lo = _rng.gen();
-	const uint64_t hi = _rng.gen();
+	const uint32_t random = _rng.gen();
+	const uint64_t lo     = _rng.gen();
+	const uint64_t hi     = _rng.gen();
 
-	switch (r & 31)
+	switch (random & 31)
 	{
 	case  0: return 0;
 	case  1: return 1;
@@ -1141,19 +1141,150 @@ static uint64_t u64Input(bx::RngMwc& _rng)
 
 static uint64_t halfRangeInput(bx::RngMwc& _rng)
 {
-	const uint32_t r = _rng.gen();
+	const uint32_t random = _rng.gen();
 
-	if (0 == (r & 3) )
+	if (0 == (random & 3) )
 	{
 		return u64Input(_rng);
 	}
 
-	const uint64_t sign     = uint64_t(r >> 31) << 63;
-	const uint64_t exponent = uint64_t(997 + (r >> 2) % 44) << 52;
+	const uint64_t sign     = uint64_t(random >> 31) << 63;
+	const uint64_t exponent = uint64_t(997 + (random >> 2) % 44) << 52;
 	const uint64_t mantissa = ( (uint64_t(_rng.gen() ) << 32) | _rng.gen() ) & bx::kDoubleMantissaMask;
-	const uint64_t cut      = UINT64_C(0x3ffffffff) << ( (r >> 8) % 30);
-	const uint64_t bits     = sign | exponent | (1 == (r & 3) ? mantissa & ~cut : mantissa);
+	const uint64_t cut      = UINT64_C(0x3ffffffff) << ( (random >> 8) % 30);
+	const uint64_t bits     = sign | exponent | (1 == (random & 3) ? mantissa & ~cut : mantissa);
 	return bits;
+}
+
+static uint64_t f64Input(bx::RngMwc& _rng)
+{
+	const uint32_t random = _rng.gen();
+
+	switch (random & 31)
+	{
+	case  0: return bx::kDoubleSignMask;
+	case  1: return bx::kDoubleExponentMask;
+	case  2: return bx::kDoubleExponentMask | bx::kDoubleSignMask;
+	case  3: return bx::kDoubleExponentMask | 1;
+	case  4: return bx::bitCast<uint64_t>( 9223372036854775808.0);
+	case  5: return bx::bitCast<uint64_t>(-9223372036854775808.0);
+	case  6: return bx::bitCast<uint64_t>(18446744073709551616.0);
+	case  7: return bx::bitCast<uint64_t>( 9223372036854774784.0);
+	case  8: return bx::bitCast<uint64_t>(double(int32_t( (random >> 8) % 2001) - 1000) + 0.5);
+	case  9: return u64Input(_rng);
+	default: break;
+	}
+
+	constexpr uint32_t kExponentSpan = 80;
+	const uint64_t sign     = uint64_t(random >> 31) << 63;
+	const uint64_t exponent = uint64_t(bx::kDoubleExponentBias - 8 + (random >> 8) % kExponentSpan) << 52;
+	const uint64_t mantissa = ( (uint64_t(_rng.gen() ) << 32) | _rng.gen() ) & bx::kDoubleMantissaMask;
+	return sign | exponent | mantissa;
+}
+
+static uint64_t f64NumberInput(bx::RngMwc& _rng)
+{
+	for (;;)
+	{
+		const uint64_t bits = f64Input(_rng);
+
+		if (!bx::isNan(bx::bitCast<double>(bits) )
+		&&  bx::kDoubleSignMask != bits)
+		{
+			return bits;
+		}
+	}
+}
+
+static uint64_t f64TruncInput(bx::RngMwc& _rng)
+{
+	for (;;)
+	{
+		const uint64_t bits  = f64Input(_rng);
+		const double   value = bx::bitCast<double>(bits);
+
+		if (value >= -9223372036854775808.0
+		&&  value <   9223372036854775808.0)
+		{
+			return bits;
+		}
+	}
+}
+
+static int64_t refF64RoundEven(double _a)
+{
+	const double  fl   = bx::floor(_a);
+	const double  frac = _a - fl;
+	const int64_t base = int64_t(fl);
+
+	if (frac > 0.5
+	|| (0.5 == frac && 0 != (base & 1) ) )
+	{
+		return base + 1;
+	}
+
+	return base;
+}
+
+static uint64_t refF64FtoiSat(double _a)
+{
+	if (bx::isNan(_a) )
+	{
+		return 0;
+	}
+
+	if (_a >= 9223372036854775808.0)
+	{
+		return uint64_t(INT64_MAX);
+	}
+
+	if (_a <= -9223372036854775808.0)
+	{
+		return uint64_t(INT64_MIN);
+	}
+
+	return uint64_t(int64_t(_a) );
+}
+
+static uint64_t refF64FtouSat(double _a)
+{
+	if (bx::isNan(_a) || _a <= 0.0)
+	{
+		return 0;
+	}
+
+	if (_a >= 18446744073709551616.0)
+	{
+		return UINT64_MAX;
+	}
+
+	return uint64_t(_a);
+}
+
+static uint64_t refU64Bits(uint64_t _a, uint32_t _what)
+{
+	uint64_t count = 0;
+	uint64_t rev   = 0;
+
+	for (uint32_t ii = 0; ii < 64; ++ii)
+	{
+		count += (_a >> ii) & 1;
+		rev   |= ( (_a >> ii) & 1) << (63 - ii);
+	}
+
+	if (0 == _what)
+	{
+		return count;
+	}
+
+	if (1 == _what)
+	{
+		return rev;
+	}
+
+	uint64_t tz = 0;
+	for (; tz < 64 && 0 == ( (_a >> tz) & 1); ++tz) {}
+	return tz;
 }
 
 template<typename Ty, typename SimdFn, typename RefFn>
@@ -1166,32 +1297,32 @@ static void u64Parity2(const char* _name, SimdFn _simd, RefFn _ref, uint64_t _bM
 
 	for (uint32_t ii = 0; ii < 4096; ++ii)
 	{
-		alignas(sizeof(Ty) ) uint64_t a[kNumLanes];
-		alignas(sizeof(Ty) ) uint64_t b[kNumLanes];
+		alignas(sizeof(Ty) ) uint64_t inA[kNumLanes];
+		alignas(sizeof(Ty) ) uint64_t inB[kNumLanes];
 		alignas(sizeof(Ty) ) uint64_t out[kNumLanes];
 
 		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
 		{
 			const uint32_t pick = rng.gen() & 7;
 
-			a[jj] = u64Input(rng);
-			b[jj] = 0 == pick ? a[jj]
-				: 1 == pick ? a[jj] + 1
-				: 2 == pick ? a[jj] - 1
+			inA[jj] = u64Input(rng);
+			inB[jj] = 0 == pick ? inA[jj]
+				: 1 == pick ? inA[jj] + 1
+				: 2 == pick ? inA[jj] - 1
 				: u64Input(rng)
 				;
-			b[jj] &= _bMask;
+			inB[jj] &= _bMask;
 		}
 
-		simd_st(out, _simd(simd_ld<Ty>(a), simd_ld<Ty>(b) ) );
+		simd_st(out, _simd(simd_ld<Ty>(inA), simd_ld<Ty>(inB) ) );
 
 		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
 		{
-			const uint64_t ref = _ref(a[jj], b[jj]);
+			const uint64_t ref = _ref(inA[jj], inB[jj]);
 
 			if (ref != out[jj] && 0 == bad++)
 			{
-				badA = a[jj]; badB = b[jj]; badRef = ref; badSimd = out[jj];
+				badA = inA[jj]; badB = inB[jj]; badRef = ref; badSimd = out[jj];
 			}
 		}
 	}
@@ -1201,7 +1332,7 @@ static void u64Parity2(const char* _name, SimdFn _simd, RefFn _ref, uint64_t _bM
 }
 
 template<typename Ty, typename SimdFn, typename RefFn>
-static void u64Parity1(const char* _name, SimdFn _simd, RefFn _ref, bool _halfInput)
+static void u64Parity1(const char* _name, SimdFn _simd, RefFn _ref, uint64_t (*_input)(bx::RngMwc&) = u64Input)
 {
 	constexpr uint32_t kNumLanes = sizeof(Ty)/sizeof(uint64_t);
 	bx::RngMwc rng;
@@ -1210,23 +1341,23 @@ static void u64Parity1(const char* _name, SimdFn _simd, RefFn _ref, bool _halfIn
 
 	for (uint32_t ii = 0; ii < 4096; ++ii)
 	{
-		alignas(sizeof(Ty) ) uint64_t a[kNumLanes];
+		alignas(sizeof(Ty) ) uint64_t inA[kNumLanes];
 		alignas(sizeof(Ty) ) uint64_t out[kNumLanes];
 
 		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
 		{
-			a[jj] = _halfInput ? halfRangeInput(rng) : u64Input(rng);
+			inA[jj] = _input(rng);
 		}
 
-		simd_st(out, _simd(simd_ld<Ty>(a) ) );
+		simd_st(out, _simd(simd_ld<Ty>(inA) ) );
 
 		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
 		{
-			const uint64_t ref = _ref(a[jj]);
+			const uint64_t ref = _ref(inA[jj]);
 
 			if (ref != out[jj] && 0 == bad++)
 			{
-				badA = a[jj]; badRef = ref; badSimd = out[jj];
+				badA = inA[jj]; badRef = ref; badSimd = out[jj];
 			}
 		}
 	}
@@ -1238,26 +1369,163 @@ static void u64Parity1(const char* _name, SimdFn _simd, RefFn _ref, bool _halfIn
 template<typename Ty>
 static void u64ParityAll()
 {
-	u64Parity2<Ty>("u64_add",   [](Ty a, Ty b) { return simd_u64_add(a, b);   }, [](uint64_t a, uint64_t b) { return a + b; });
-	u64Parity2<Ty>("u64_sub",   [](Ty a, Ty b) { return simd_u64_sub(a, b);   }, [](uint64_t a, uint64_t b) { return a - b; });
-	u64Parity2<Ty>("u64_cmplt", [](Ty a, Ty b) { return simd_u64_cmplt(a, b); }, [](uint64_t a, uint64_t b) { return a < b ? UINT64_MAX : 0; });
-	u64Parity2<Ty>("u64_cmpgt", [](Ty a, Ty b) { return simd_u64_cmpgt(a, b); }, [](uint64_t a, uint64_t b) { return a > b ? UINT64_MAX : 0; });
-	u64Parity2<Ty>("u64_min",   [](Ty a, Ty b) { return simd_u64_min(a, b);   }, [](uint64_t a, uint64_t b) { return a < b ? a : b; });
-	u64Parity2<Ty>("x64_srl",   [](Ty a, Ty b) { return simd_x64_srl(a, b);   }, [](uint64_t a, uint64_t b) { return a >> b; }, 63);
-	u64Parity2<Ty>("x64_sll",   [](Ty a, Ty b) { return simd_x64_sll(a, b);   }, [](uint64_t a, uint64_t b) { return a << b; }, 63);
+	u64Parity2<Ty>("u64_add",   [](Ty _a, Ty _b) { return simd_u64_add(_a, _b);   }, [](uint64_t _a, uint64_t _b) { return _a + _b; });
+	u64Parity2<Ty>("u64_sub",   [](Ty _a, Ty _b) { return simd_u64_sub(_a, _b);   }, [](uint64_t _a, uint64_t _b) { return _a - _b; });
+	u64Parity2<Ty>("u64_cmplt", [](Ty _a, Ty _b) { return simd_u64_cmplt(_a, _b); }, [](uint64_t _a, uint64_t _b) { return _a < _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_cmpgt", [](Ty _a, Ty _b) { return simd_u64_cmpgt(_a, _b); }, [](uint64_t _a, uint64_t _b) { return _a > _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_min",   [](Ty _a, Ty _b) { return simd_u64_min(_a, _b);   }, [](uint64_t _a, uint64_t _b) { return _a < _b ? _a : _b; });
+	u64Parity2<Ty>("x64_srl",   [](Ty _a, Ty _b) { return simd_x64_srl(_a, _b);   }, [](uint64_t _a, uint64_t _b) { return _a >> _b; }, 63);
+	u64Parity2<Ty>("x64_sll",   [](Ty _a, Ty _b) { return simd_x64_sll(_a, _b);   }, [](uint64_t _a, uint64_t _b) { return _a << _b; }, 63);
+	u64Parity2<Ty>("x64_sra",   [](Ty _a, Ty _b) { return simd_x64_sra(_a, _b);   }, [](uint64_t _a, uint64_t _b) { return uint64_t(int64_t(_a) >> _b); }, 63);
+	u64Parity1<Ty>("i64_neg",   [](Ty _a) { return simd_i64_neg(_a);   }, [](uint64_t _a) { return uint64_t(0) - _a; });
+	u64Parity1<Ty>("u64_cntlz", [](Ty _a) { return simd_u64_cntlz(_a); }, [](uint64_t _a) { uint64_t count = 0; for (uint64_t bit = UINT64_C(1) << 63; 0 != bit && 0 == (_a & bit); bit >>= 1) { ++count; } return count; });
+	constexpr uint64_t kClampSpan = UINT64_C(0x00000000ffff0000);
+	const auto s64 = [](uint64_t _a) { return int64_t(_a); };
+
+	u64Parity2<Ty>("i64_add",    [](Ty _a, Ty _b) { return simd_i64_add(_a, _b);    }, [](uint64_t _a, uint64_t _b) { return _a + _b; });
+	u64Parity2<Ty>("i64_sub",    [](Ty _a, Ty _b) { return simd_i64_sub(_a, _b);    }, [](uint64_t _a, uint64_t _b) { return _a - _b; });
+	u64Parity2<Ty>("i64_mul",    [](Ty _a, Ty _b) { return simd_i64_mul(_a, _b);    }, [](uint64_t _a, uint64_t _b) { return _a * _b; });
+	u64Parity1<Ty>("i64_abs",    [](Ty _a) { return simd_i64_abs(_a); }, [=](uint64_t _a) { return 0 > s64(_a) ? uint64_t(0) - _a : _a; });
+	u64Parity2<Ty>("i64_cmpeq",  [](Ty _a, Ty _b) { return simd_i64_cmpeq(_a, _b);  }, [](uint64_t _a, uint64_t _b) { return _a == _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("i64_cmpneq", [](Ty _a, Ty _b) { return simd_i64_cmpneq(_a, _b); }, [](uint64_t _a, uint64_t _b) { return _a != _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("i64_cmplt",  [](Ty _a, Ty _b) { return simd_i64_cmplt(_a, _b);  }, [=](uint64_t _a, uint64_t _b) { return s64(_a) <  s64(_b) ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("i64_cmple",  [](Ty _a, Ty _b) { return simd_i64_cmple(_a, _b);  }, [=](uint64_t _a, uint64_t _b) { return s64(_a) <= s64(_b) ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("i64_cmpgt",  [](Ty _a, Ty _b) { return simd_i64_cmpgt(_a, _b);  }, [=](uint64_t _a, uint64_t _b) { return s64(_a) >  s64(_b) ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("i64_cmpge",  [](Ty _a, Ty _b) { return simd_i64_cmpge(_a, _b);  }, [=](uint64_t _a, uint64_t _b) { return s64(_a) >= s64(_b) ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_cmpneq", [](Ty _a, Ty _b) { return simd_u64_cmpneq(_a, _b); }, [](uint64_t _a, uint64_t _b) { return _a != _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_cmple",  [](Ty _a, Ty _b) { return simd_u64_cmple(_a, _b);  }, [](uint64_t _a, uint64_t _b) { return _a <= _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_cmpge",  [](Ty _a, Ty _b) { return simd_u64_cmpge(_a, _b);  }, [](uint64_t _a, uint64_t _b) { return _a >= _b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("i64_min",    [](Ty _a, Ty _b) { return simd_i64_min(_a, _b);    }, [=](uint64_t _a, uint64_t _b) { return s64(_a) < s64(_b) ? _a : _b; });
+	u64Parity2<Ty>("i64_max",    [](Ty _a, Ty _b) { return simd_i64_max(_a, _b);    }, [=](uint64_t _a, uint64_t _b) { return s64(_a) > s64(_b) ? _a : _b; });
+	u64Parity2<Ty>("u64_max",    [](Ty _a, Ty _b) { return simd_u64_max(_a, _b);    }, [](uint64_t _a, uint64_t _b) { return _a > _b ? _a : _b; });
+	u64Parity2<Ty>("i64_clamp",  [](Ty _a, Ty _b) { return simd_i64_clamp(_a, _b, simd_or(_b, simd_splat<Ty>(kClampSpan) ) ); }
+		, [=](uint64_t _a, uint64_t _b) { const uint64_t hi = _b | kClampSpan; return s64(_a) < s64(_b) ? _b : s64(_a) > s64(hi) ? hi : _a; });
+	u64Parity2<Ty>("u64_clamp",  [](Ty _a, Ty _b) { return simd_u64_clamp(_a, _b, simd_or(_b, simd_splat<Ty>(kClampSpan) ) ); }
+		, [](uint64_t _a, uint64_t _b) { const uint64_t hi = _b | kClampSpan; return _a < _b ? _b : _a > hi ? hi : _a; });
+	u64Parity2<Ty>("i64_div",    [](Ty _a, Ty _b) { return simd_i64_div(_a, _b);    }, [=](uint64_t _a, uint64_t _b) { return 0 == _b ? _a : (INT64_MIN == s64(_a) && -1 == s64(_b) ) ? _a : uint64_t(s64(_a) / s64(_b) ); });
+	u64Parity2<Ty>("i64_mod",    [](Ty _a, Ty _b) { return simd_i64_mod(_a, _b);    }, [=](uint64_t _a, uint64_t _b) { return 0 == _b ? 0 : (INT64_MIN == s64(_a) && -1 == s64(_b) ) ? 0 : uint64_t(s64(_a) % s64(_b) ); });
+	u64Parity2<Ty>("u64_div",    [](Ty _a, Ty _b) { return simd_u64_div(_a, _b);    }, [](uint64_t _a, uint64_t _b) { return 0 == _b ? _a : _a / _b; });
+	u64Parity2<Ty>("u64_mod",    [](Ty _a, Ty _b) { return simd_u64_mod(_a, _b);    }, [](uint64_t _a, uint64_t _b) { return 0 == _b ? 0 : _a % _b; });
+	u64Parity1<Ty>("i64_itof",   [](Ty _a) { return simd_i64_itof(_a); }, [=](uint64_t _a) { return bx::bitCast<uint64_t>(double(s64(_a) ) ); });
+	u64Parity1<Ty>("u64_utof",   [](Ty _a) { return simd_u64_utof(_a); }, [](uint64_t _a) { return bx::bitCast<uint64_t>(double(_a) ); });
+	u64Parity1<Ty>("f64_ftoi_trunc", [](Ty _a) { return simd_f64_ftoi_trunc(_a); }, [](uint64_t _a) { return uint64_t(int64_t(bx::bitCast<double>(_a) ) ); }, f64TruncInput);
+	u64Parity1<Ty>("f64_ftoi_round", [](Ty _a) { return simd_f64_ftoi_round(_a); }, [](uint64_t _a) { return uint64_t(refF64RoundEven(bx::bitCast<double>(_a) ) ); }, f64TruncInput);
+	u64Parity1<Ty>("f64_ftoi_sat",   [](Ty _a) { return simd_f64_ftoi_sat(_a);   }, [](uint64_t _a) { return refF64FtoiSat(bx::bitCast<double>(_a) ); }, f64Input);
+	u64Parity1<Ty>("f64_ftou_sat",   [](Ty _a) { return simd_f64_ftou_sat(_a);   }, [](uint64_t _a) { return refF64FtouSat(bx::bitCast<double>(_a) ); }, f64Input);
+	u64Parity1<Ty>("u64_cntbits",     [](Ty _a) { return simd_u64_cntbits(_a);     }, [](uint64_t _a) { return refU64Bits(_a, 0); });
+	u64Parity1<Ty>("u64_reversebits", [](Ty _a) { return simd_u64_reversebits(_a); }, [](uint64_t _a) { return refU64Bits(_a, 1); });
+	u64Parity1<Ty>("u64_cnttz",       [](Ty _a) { return simd_u64_cnttz(_a);       }, [](uint64_t _a) { return refU64Bits(_a, 2); });
 
 	for (int32_t count = 0; count < 64; ++count)
 	{
 		char name[32];
 		bx::snprintf(name, sizeof(name), "x64_srl %d", count);
-		u64Parity1<Ty>(name, [count](Ty a) { return simd_x64_srl(a, count); }, [count](uint64_t a) { return a >> count; }, false);
+		u64Parity1<Ty>(name, [count](Ty _a) { return simd_x64_srl(_a, count); }, [count](uint64_t _a) { return _a >> count; });
 
 		bx::snprintf(name, sizeof(name), "x64_sll %d", count);
-		u64Parity1<Ty>(name, [count](Ty a) { return simd_x64_sll(a, count); }, [count](uint64_t a) { return a << count; }, false);
+		u64Parity1<Ty>(name, [count](Ty _a) { return simd_x64_sll(_a, count); }, [count](uint64_t _a) { return _a << count; });
+
+		bx::snprintf(name, sizeof(name), "x64_sra %d", count);
+		u64Parity1<Ty>(name, [count](Ty _a) { return simd_x64_sra(_a, count); }, [count](uint64_t _a) { return uint64_t(int64_t(_a) >> count); });
 	}
 
-	u64Parity1<Ty>("splat",       [](Ty) { return simd_splat<Ty>(UINT64_C(0x0123456789abcdef) ); }, [](uint64_t) { return UINT64_C(0x0123456789abcdef); }, false);
-	u64Parity1<Ty>("f16_fromf64", [](Ty a) { return simd_f16_fromf64(a); }, [](uint64_t a) { return uint64_t(bx::toHalf(bx::bitCast<double>(a) ) ); }, true);
+	u64Parity1<Ty>("splat",       [](Ty) { return simd_splat<Ty>(UINT64_C(0x0123456789abcdef) ); }, [](uint64_t) { return UINT64_C(0x0123456789abcdef); });
+	u64Parity1<Ty>("f16_fromf64", [](Ty _a) { return simd_f16_fromf64(_a); }, [](uint64_t _a) { return uint64_t(bx::toHalf(bx::bitCast<double>(_a) ) ); }, halfRangeInput);
+	u64Parity1<Ty>("f16_tof64",   [](Ty _a) { return simd_f16_tof64(_a); }, [](uint64_t _a) { return bx::bitCast<uint64_t>(bx::fromHalf<double>(uint16_t(_a) ) ); });
+}
+
+template<typename Fn>
+static void f64WidthParity(const char* _name, Fn _fn, uint64_t (*_input)(bx::RngMwc&) = f64Input)
+{
+	bx::RngMwc rng;
+	uint32_t bad = 0;
+	uint64_t badA = 0, badB = 0, badC = 0, bad64 = 0, bad128 = 0;
+
+	for (uint32_t ii = 0; ii < 4096; ++ii)
+	{
+		alignas(16) uint64_t inA[2];
+		alignas(16) uint64_t inB[2];
+		alignas(16) uint64_t inC[2];
+		alignas(16) uint64_t out[2];
+
+		for (uint32_t jj = 0; jj < 2; ++jj)
+		{
+			inA[jj] = _input(rng);
+			inB[jj] = _input(rng);
+			inC[jj] = _input(rng);
+		}
+
+		simd_st(out, _fn(simd_ld<simd128_t>(inA), simd_ld<simd128_t>(inB), simd_ld<simd128_t>(inC) ) );
+
+		for (uint32_t jj = 0; jj < 2; ++jj)
+		{
+			const simd64_t r64 = _fn(simd64_t{ .u64 = inA[jj] }, simd64_t{ .u64 = inB[jj] }, simd64_t{ .u64 = inC[jj] });
+			const bool bothNan = bx::isNan(bx::bitCast<double>(r64.u64) ) && bx::isNan(bx::bitCast<double>(out[jj]) );
+
+			if (r64.u64 != out[jj] && !bothNan && 0 == bad++)
+			{
+				badA = inA[jj]; badB = inB[jj]; badC = inC[jj]; bad64 = r64.u64; bad128 = out[jj];
+			}
+		}
+	}
+
+	INFO(_name << ": " << bad << " mismatches, first at 0x" << std::hex << badA << ", 0x" << badB << ", 0x" << badC << " simd64 0x" << bad64 << " simd128 0x" << bad128 << std::dec);
+	CHECK(0 == bad);
+}
+
+TEST_CASE("simd_abs_negative_zero", "[simd]")
+{
+	const auto absBits = [](auto _zero, auto _abs)
+	{
+		using Ty = decltype(_zero);
+		alignas(32) uint64_t out[4] = {};
+		simd_st(out, _abs(simd_xor(_zero, simd_splat<Ty>(-0.0) ), simd_xor(_zero, simd_splat<Ty>(-0.0f) ) ) );
+		return out[0] | out[sizeof(Ty)/sizeof(uint64_t) - 1];
+	};
+
+	REQUIRE(0 == absBits(simd_zero<simd64_t>(),  [](auto _d, auto) { return simd_f64_abs(_d); }) );
+	REQUIRE(0 == absBits(simd_zero<simd128_t>(), [](auto _d, auto) { return simd_f64_abs(_d); }) );
+	REQUIRE(0 == absBits(simd_zero<simd256_t>(), [](auto _d, auto) { return simd_f64_abs(_d); }) );
+	REQUIRE(0 == absBits(simd_zero<simd64_t>(),  [](auto, auto _f) { return simd_f32_abs(_f); }) );
+	REQUIRE(0 == absBits(simd_zero<simd128_t>(), [](auto, auto _f) { return simd_f32_abs(_f); }) );
+	REQUIRE(0 == absBits(simd_zero<simd256_t>(), [](auto, auto _f) { return simd_f32_abs(_f); }) );
+}
+
+TEST_CASE("simd64_f64_generic_parity", "[simd]")
+{
+#define F64_WIDTH_PARITY(_name, _expr) \
+	f64WidthParity(_name, [](auto _a, auto _b, auto _c) { BX_UNUSED(_a, _b, _c); return _expr; })
+
+#define F64_WIDTH_PARITY_NUMBERS(_name, _expr) \
+	f64WidthParity(_name, [](auto _a, auto _b, auto _c) { BX_UNUSED(_a, _b, _c); return _expr; }, f64NumberInput)
+
+	F64_WIDTH_PARITY("abs",    simd_f64_abs(_a) );
+	F64_WIDTH_PARITY("neg",    simd_f64_neg(_a) );
+	F64_WIDTH_PARITY("add",    simd_f64_add(_a, _b) );
+	F64_WIDTH_PARITY("sub",    simd_f64_sub(_a, _b) );
+	F64_WIDTH_PARITY("mul",    simd_f64_mul(_a, _b) );
+	F64_WIDTH_PARITY("div",    simd_f64_div(_a, _b) );
+	F64_WIDTH_PARITY_NUMBERS("min",    simd_f64_min(_a, _b) );
+	F64_WIDTH_PARITY_NUMBERS("max",    simd_f64_max(_a, _b) );
+	F64_WIDTH_PARITY_NUMBERS("clamp",  simd_f64_clamp(_a, simd_f64_min(_b, _c), simd_f64_max(_b, _c) ) );
+	F64_WIDTH_PARITY("cmpeq",  simd_f64_cmpeq(_a, _b) );
+	F64_WIDTH_PARITY("cmpneq", simd_f64_cmpneq(_a, _b) );
+	F64_WIDTH_PARITY("cmplt",  simd_f64_cmplt(_a, _b) );
+	F64_WIDTH_PARITY("cmple",  simd_f64_cmple(_a, _b) );
+	F64_WIDTH_PARITY("cmpgt",  simd_f64_cmpgt(_a, _b) );
+	F64_WIDTH_PARITY("cmpge",  simd_f64_cmpge(_a, _b) );
+	F64_WIDTH_PARITY("floor",  simd_f64_floor(_a) );
+	F64_WIDTH_PARITY("ceil",   simd_f64_ceil(_a) );
+	F64_WIDTH_PARITY("round",  simd_f64_round(_a) );
+	F64_WIDTH_PARITY("sqrt",   simd_f64_sqrt(simd_f64_abs(_a) ) );
+	F64_WIDTH_PARITY("rcp",    simd_f64_rcp(_a) );
+	F64_WIDTH_PARITY("rsqrt",  simd_f64_rsqrt(simd_f64_abs(_a) ) );
+	F64_WIDTH_PARITY("madd",   simd_f64_madd(_a, _b, _c) );
+	F64_WIDTH_PARITY("nmsub",  simd_f64_nmsub(_a, _b, _c) );
+	F64_WIDTH_PARITY("lerp",   simd_f64_lerp(_a, _b, _c) );
+
+#undef F64_WIDTH_PARITY_NUMBERS
+#undef F64_WIDTH_PARITY
 }
 
 TEST_CASE("simd_u64_scalar_parity", "[simd]")
