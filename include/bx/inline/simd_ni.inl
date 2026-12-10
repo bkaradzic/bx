@@ -1756,63 +1756,48 @@ BX_FP_PRECISE_END()
 	template<typename Ty>
 	BX_SIMD_INLINE Ty simd_f16_fromf32_ni(Ty _a)
 	{
-		const Ty f_s_mask                  = simd_splat<Ty>(kFloatSignMask);
-		const Ty f_e_mask                  = simd_splat<Ty>(kFloatExponentMask);
-		const Ty f_m_mask                  = simd_splat<Ty>(kFloatMantissaMask);
-		const Ty f_m_hidden_bit            = simd_splat<Ty>(uint32_t(0x00800000) );
-		const Ty f_m_round_bit             = simd_splat<Ty>(uint32_t(0x00001000) );
-		const Ty f_snan_mask               = simd_splat<Ty>(uint32_t(0x7fc00000) );
-		const Ty h_e_mask                  = simd_splat<Ty>(uint32_t(kHalfExponentMask) );
-		const Ty h_snan_mask               = simd_splat<Ty>(uint32_t(0x00007e00) );
-		const Ty h_e_mask_value            = simd_splat<Ty>(uint32_t(0x0000001f) );
-		const Ty f_h_bias                  = simd_splat<Ty>(uint32_t(0x00000070) );
-		const Ty h_nan_min                 = simd_splat<Ty>(uint32_t(0x00007c01) );
-		const Ty f_h_e_biased              = simd_splat<Ty>(uint32_t(0x0000008f) );
-		const Ty one                       = simd_splat<Ty>(uint32_t(1) );
+		const Ty f_s_mask        = simd_splat<Ty>(kFloatSignMask);
+		const Ty f_m_mask        = simd_splat<Ty>(kFloatMantissaMask);
+		const Ty f_m_hidden_bit  = simd_splat<Ty>(uint32_t(0x00800000) );
+		const Ty f_h_rebias      = simd_splat<Ty>(uint32_t(0x38000000) );
+		const Ty f_h_norm_min    = simd_splat<Ty>(uint32_t(0x38800000) );
+		const Ty f_h_inf_max     = simd_splat<Ty>(uint32_t(0x477fffff) );
+		const Ty f_inf           = simd_splat<Ty>(kFloatExponentMask);
+		const Ty h_round_bias    = simd_splat<Ty>(uint32_t(0x00000fff) );
+		const Ty h_inf           = simd_splat<Ty>(uint32_t(kHalfExponentMask) );
+		const Ty h_qnan          = simd_splat<Ty>(uint32_t(0x00007e00) );
+		const Ty h_denorm_e      = simd_splat<Ty>(uint32_t(126) );
+		const Ty h_denorm_sa_max = simd_splat<Ty>(uint32_t(25) );
+		const Ty one             = simd_splat<Ty>(uint32_t(1) );
 
-		const Ty f_s                       = simd_and(_a, f_s_mask); //
-		const Ty f_e                       = simd_and(_a, f_e_mask);
-		const Ty h_s                       = simd_x32_srl(f_s, 16);
-		const Ty f_m                       = simd_and(_a, f_m_mask);
-		const Ty f_e_amount                = simd_x32_srl(f_e, kFloatExponentBitShift);
-		const Ty f_e_half_bias             = simd_u32_sub(f_e_amount, f_h_bias);
-		const Ty f_snan                    = simd_and(_a, f_snan_mask);
-		const Ty f_m_round_mask            = simd_and(f_m, f_m_round_bit);
-		const Ty f_m_round_offset          = simd_x32_sll(f_m_round_mask, 1);
-		const Ty f_m_rounded               = simd_u32_add(f_m, f_m_round_offset);
-		const Ty f_m_denorm_sa             = simd_u32_sub(one, f_e_half_bias);
-		const Ty f_m_with_hidden           = simd_or(f_m_rounded, f_m_hidden_bit);
-		const Ty f_m_denorm                = simd_x32_srl_ni(f_m_with_hidden, f_m_denorm_sa);
-		const Ty h_m_denorm                = simd_x32_srl(f_m_denorm, 13);
-		const Ty f_m_rounded_overflow      = simd_and(f_m_rounded, f_m_hidden_bit);
-		const Ty m_nan                     = simd_x32_srl(f_m, 13);
-		const Ty h_em_nan                  = simd_or(h_e_mask, m_nan);
-		const Ty h_e_norm_overflow_offset  = simd_u32_add(f_e_half_bias, one);
-		const Ty h_e_norm_overflow         = simd_x32_sll(h_e_norm_overflow_offset, kHalfExponentBitShift);
-		const Ty h_e_norm                  = simd_x32_sll(f_e_half_bias, kHalfExponentBitShift);
-		const Ty h_m_norm                  = simd_x32_srl(f_m_rounded, 13);
-		const Ty h_em_norm                 = simd_or(h_e_norm, h_m_norm);
-		const Ty is_h_ndenorm_msb          = simd_u32_sub(f_h_bias, f_e_amount);
-		const Ty is_f_e_flagged_msb        = simd_u32_sub(f_h_e_biased, f_e_half_bias);
-		const Ty is_h_denorm_msb           = simd_not(is_h_ndenorm_msb);
-		const Ty is_f_m_eqz_msb            = simd_u32_sub(f_m, one);
-		const Ty is_h_nan_eqz_msb          = simd_u32_sub(m_nan, one);
-		const Ty is_f_inf_msb              = simd_and(is_f_e_flagged_msb, is_f_m_eqz_msb);
-		const Ty is_f_nan_underflow_msb    = simd_and(is_f_e_flagged_msb, is_h_nan_eqz_msb);
-		const Ty is_e_overflow_msb         = simd_u32_sub(h_e_mask_value, f_e_half_bias);
-		const Ty is_h_inf_msb              = simd_or(is_e_overflow_msb, is_f_inf_msb);
-		const Ty is_f_nsnan_msb            = simd_u32_sub(f_snan, f_snan_mask);
-		const Ty is_m_norm_overflow_msb    = simd_i32_neg(f_m_rounded_overflow);
-		const Ty is_f_snan_msb             = simd_not(is_f_nsnan_msb);
+		const Ty f_abs           = simd_andc(_a, f_s_mask);
+		const Ty h_s             = simd_x32_srl(simd_and(_a, f_s_mask), 16);
+		const Ty f_m             = simd_and(f_abs, f_m_mask);
+		const Ty f_e             = simd_x32_srl(f_abs, kFloatExponentBitShift);
 
-		const Ty h_em_overflow_result      = simd_sels(is_m_norm_overflow_msb, h_e_norm_overflow, h_em_norm); //
-		const Ty h_em_nan_result           = simd_sels(is_f_e_flagged_msb, h_em_nan, h_em_overflow_result);
-		const Ty h_em_nan_underflow_result = simd_sels(is_f_nan_underflow_msb, h_nan_min, h_em_nan_result);
-		const Ty h_em_inf_result           = simd_sels(is_h_inf_msb, h_e_mask, h_em_nan_underflow_result);
-		const Ty h_em_denorm_result        = simd_sels(is_h_denorm_msb, h_m_denorm, h_em_inf_result);
-		const Ty h_em_snan_result          = simd_sels(is_f_snan_msb, h_snan_mask, h_em_denorm_result);
+		const Ty f_rebiased      = simd_u32_sub(f_abs, f_h_rebias);
+		const Ty h_m_odd         = simd_and(simd_x32_srl(f_abs, 13), one);
+		const Ty f_rounded       = simd_u32_add(f_rebiased, simd_u32_add(h_round_bias, h_m_odd) );
+		const Ty h_norm          = simd_x32_srl(f_rounded, 13);
 
-		const Ty result                    = simd_or(h_s, h_em_snan_result);
+		const Ty f_sig           = simd_or(f_m, f_m_hidden_bit);
+		const Ty h_denorm_sa     = simd_u32_min(simd_u32_sub(h_denorm_e, f_e), h_denorm_sa_max);
+		const Ty h_denorm_half   = simd_u32_sub(simd_x32_srl(simd_x32_sll(one, h_denorm_sa), 1), one);
+		const Ty h_denorm_odd    = simd_and(simd_x32_srl(f_sig, h_denorm_sa), one);
+		const Ty f_denorm        = simd_u32_add(f_sig, simd_u32_add(h_denorm_half, h_denorm_odd) );
+		const Ty h_denorm        = simd_x32_srl(f_denorm, h_denorm_sa);
+
+		const Ty h_nan           = simd_or(h_qnan, simd_x32_srl(f_m, 13) );
+
+		const Ty is_denorm       = simd_u32_cmplt(f_abs, f_h_norm_min);
+		const Ty is_inf          = simd_u32_cmpgt(f_abs, f_h_inf_max);
+		const Ty is_nan          = simd_u32_cmpgt(f_abs, f_inf);
+
+		const Ty h_em_denorm     = simd_selb(is_denorm, h_denorm, h_norm);
+		const Ty h_em_inf        = simd_selb(is_inf,    h_inf,    h_em_denorm);
+		const Ty h_em            = simd_selb(is_nan,    h_nan,    h_em_inf);
+
+		const Ty result          = simd_or(h_s, h_em);
 		return result;
 	}
 
