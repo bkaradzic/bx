@@ -1640,4 +1640,29 @@ namespace bx
 		return vreinterpretq_f32_u64(result);
 	}
 
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_splat(uint64_t _a)
+	{
+		const uint64x2_t tmp = vdupq_n_u64(_a);
+		return vreinterpretq_f32_u64(tmp);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_sll(simd128_neon_t _a, int _count)
+	{
+		const uint64x2_t a      = vreinterpretq_u64_f32(_a);
+		const int64x2_t  shift  = vdupq_n_s64(_count);
+		const uint64x2_t result = vshlq_u64(a, shift);
+		return vreinterpretq_f32_u64(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_neon_t simd128_x64_srl(simd128_neon_t _a, int _count)
+	{
+		const uint64x2_t a      = vreinterpretq_u64_f32(_a);
+		const int64x2_t  shift  = vdupq_n_s64(-_count);
+		const uint64x2_t result = vshlq_u64(a, shift);
+		return vreinterpretq_f32_u64(result);
+	}
+
 } // namespace bx

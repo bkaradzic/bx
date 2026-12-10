@@ -316,6 +316,10 @@ namespace bx
 	///
 	template<typename Ty> Ty simd128_splat(double _a);
 
+	/// Splat 64-bit value to two lanes.
+	///
+	template<typename Ty> Ty simd128_splat(uint64_t _a);
+
 	/// Construct from 4 floats.
 	///
 	template<typename Ty>
@@ -828,6 +832,16 @@ namespace bx
 	template<typename Ty>
 	Ty simd128_x32_srl(Ty _a, Ty _count);
 
+	/// 128-bit shift right logical (per-64-bit lane).
+	///
+	template<typename Ty>
+	Ty simd128_x64_srl(Ty _a, int _count);
+
+	/// 128-bit shift left logical (per-64-bit lane).
+	///
+	template<typename Ty>
+	Ty simd128_x64_sll(Ty _a, int _count);
+
 	/// 128-bit shift right arithmetic (per-32-bit lane).
 	///
 	template<typename Ty>
@@ -1023,6 +1037,7 @@ namespace bx
 	template<typename Ty> Ty simd256_splat(int32_t _a);
 	template<typename Ty> Ty simd256_splat(uint32_t _a);
 	template<typename Ty> Ty simd256_splat(double _a);
+	template<typename Ty> Ty simd256_splat(uint64_t _a);
 	template<typename Ty> Ty simd256_splat(int16_t _a);
 	template<typename Ty> Ty simd256_splat(uint16_t _a);
 	template<typename Ty> Ty simd256_ld(float _x0, float _x1, float _x2, float _x3, float _x4, float _x5, float _x6, float _x7);
@@ -1124,6 +1139,8 @@ namespace bx
 	template<typename Ty> Ty simd256_x32_srl(Ty _a, Ty _count);
 	template<typename Ty> Ty simd256_x32_sra(Ty _a, int _count);
 	template<typename Ty> Ty simd256_x32_sra(Ty _a, Ty _count);
+	template<typename Ty> Ty simd256_x64_sll(Ty _a, int _count);
+	template<typename Ty> Ty simd256_x64_srl(Ty _a, int _count);
 
 	template<typename Ty> Ty simd256_selb(Ty _mask, Ty _a, Ty _b);
 	template<typename Ty> Ty simd256_sels(Ty _test, Ty _a, Ty _b);
@@ -1201,6 +1218,12 @@ namespace bx
 
 	template<typename Ty>
 	Ty simd_u32_cmpgt_ni(Ty _a, Ty _b);
+
+	template<typename Ty>
+	Ty simd_u64_cmplt_ni(Ty _a, Ty _b);
+
+	template<typename Ty>
+	Ty simd_u64_cmpgt_ni(Ty _a, Ty _b);
 
 	template<typename Ty>
 	Ty simd_f64_madd_ni(Ty _a, Ty _b, Ty _c);
@@ -1437,6 +1460,9 @@ namespace bx
 	Ty simd_u32_min_ni(Ty _a, Ty _b);
 
 	template<typename Ty>
+	Ty simd_u64_min_ni(Ty _a, Ty _b);
+
+	template<typename Ty>
 	Ty simd_u32_max_ni(Ty _a, Ty _b);
 
 	template<typename Ty>
@@ -1473,6 +1499,12 @@ namespace bx
 	Ty simd_x32_sra_ni(Ty _a, Ty _count);
 
 	template<typename Ty>
+	Ty simd_x64_srl_ni(Ty _a, Ty _count);
+
+	template<typename Ty>
+	Ty simd_x64_sll_ni(Ty _a, Ty _count);
+
+	template<typename Ty>
 	Ty simd_x8_shuffle_ni(Ty _a, Ty _indices);
 
 	template<typename Ty>
@@ -1483,6 +1515,9 @@ namespace bx
 
 	template<typename Ty>
 	Ty simd_f16_tof32_ni(Ty _a);
+
+	template<typename Ty>
+	Ty simd_f16_fromf64_ni(Ty _a);
 
 } // namespace bx
 
@@ -1978,6 +2013,39 @@ namespace bx
 	BX_SIMD_FORCE_INLINE simd128_t simd_f16_tof32(simd128_t _a) { return simd_f16_tof32_ni(_a); }
 
 	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_splat<simd128_t>(uint64_t _a) { return simd128_splat<simd128_t>(_a); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_u64_add(simd128_t _a, simd128_t _b) { return simd128_u64_add(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_u64_sub(simd128_t _a, simd128_t _b) { return simd128_u64_sub(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_u64_cmplt(simd128_t _a, simd128_t _b) { return simd_u64_cmplt_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_u64_cmpgt(simd128_t _a, simd128_t _b) { return simd_u64_cmpgt_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_u64_min(simd128_t _a, simd128_t _b) { return simd_u64_min_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_x64_srl(simd128_t _a, int _count) { return simd128_x64_srl(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_x64_srl(simd128_t _a, simd128_t _count) { return simd_x64_srl_ni(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_x64_sll(simd128_t _a, int _count) { return simd128_x64_sll(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_x64_sll(simd128_t _a, simd128_t _count) { return simd_x64_sll_ni(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_t simd_f16_fromf64(simd128_t _a) { return simd_f16_fromf64_ni(_a); }
+
+	template<>
 	BX_SIMD_FORCE_INLINE simd128_t simd_orc(simd128_t _a, simd128_t _b) { return simd128_orc(_a, _b); }
 
 	template<>
@@ -2388,6 +2456,39 @@ namespace bx
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd256_t simd_f16_tof32(simd256_t _a) { return simd_f16_tof32_ni(_a); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_splat<simd256_t>(uint64_t _a) { return simd256_splat<simd256_t>(_a); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_u64_add(simd256_t _a, simd256_t _b) { return simd256_u64_add(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_u64_sub(simd256_t _a, simd256_t _b) { return simd256_u64_sub(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_u64_cmplt(simd256_t _a, simd256_t _b) { return simd_u64_cmplt_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_u64_cmpgt(simd256_t _a, simd256_t _b) { return simd_u64_cmpgt_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_u64_min(simd256_t _a, simd256_t _b) { return simd_u64_min_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_x64_srl(simd256_t _a, int _count) { return simd256_x64_srl(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_x64_srl(simd256_t _a, simd256_t _count) { return simd_x64_srl_ni(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_x64_sll(simd256_t _a, int _count) { return simd256_x64_sll(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_x64_sll(simd256_t _a, simd256_t _count) { return simd_x64_sll_ni(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_t simd_f16_fromf64(simd256_t _a) { return simd_f16_fromf64_ni(_a); }
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd256_t simd_u32_cmpgt(simd256_t _a, simd256_t _b) { return simd256_u32_cmpgt(_a, _b); }
@@ -3021,6 +3122,39 @@ namespace bx
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd64_t simd_f16_tof32(simd64_t _a) { return simd_f16_tof32_ni(_a); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_splat<simd64_t>(uint64_t _a) { return simd64_splat(_a); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_u64_add(simd64_t _a, simd64_t _b) { return simd64_u64_add(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_u64_sub(simd64_t _a, simd64_t _b) { return simd64_u64_sub(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_u64_cmplt(simd64_t _a, simd64_t _b) { return simd_u64_cmplt_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_u64_cmpgt(simd64_t _a, simd64_t _b) { return simd_u64_cmpgt_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_u64_min(simd64_t _a, simd64_t _b) { return simd_u64_min_ni(_a, _b); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_x64_srl(simd64_t _a, int _count) { return simd64_x64_srl(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_x64_srl(simd64_t _a, simd64_t _count) { return simd_x64_srl_ni(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_x64_sll(simd64_t _a, int _count) { return simd64_x64_sll(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_x64_sll(simd64_t _a, simd64_t _count) { return simd_x64_sll_ni(_a, _count); }
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd64_t simd_f16_fromf64(simd64_t _a) { return simd_f16_fromf64_ni(_a); }
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd64_t simd_u32_cmpgt(simd64_t _a, simd64_t _b) { return simd64_u32_cmpgt(_a, _b); }

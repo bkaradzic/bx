@@ -2757,6 +2757,31 @@ namespace bx
 	///
 	/// @returns Half-float value.
 	///
+	BX_CONST_FUNC uint16_t toHalf(float _a);
+
+	/// Convert double to half-float.
+	///
+	/// @param[in] _a Double value.
+	///
+	/// @returns Half-float value.
+	///
+	BX_CONST_FUNC uint16_t toHalf(double _a);
+
+	/// Convert half-float to float or double.
+	///
+	/// @param[in] _a Half-float value.
+	///
+	/// @returns Float or double value.
+	///
+	template<typename Ty>
+	BX_CONST_FUNC Ty fromHalf(uint16_t _a);
+
+	/// Convert float to half-float.
+	///
+	/// @param[in] _a Float value.
+	///
+	/// @returns Half-float value.
+	///
 	BX_CONST_FUNC uint16_t halfFromFloat(float _a);
 
 	/// Convert half-float to float.

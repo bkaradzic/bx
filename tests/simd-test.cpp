@@ -1105,7 +1105,7 @@ static void intParityAll()
 	intParity1<Ty>("utof",       [](Ty a      ) { return simd_u32_utof(a);       }, [](uint32_t a) { return bx::bitCast<uint32_t>(float(a) ); }, false);
 	intParity1<Ty>("ftoi_sat",   [](Ty a      ) { return simd_f32_ftoi_sat(a);   }, [](uint32_t a) { return uint32_t(refFtoiSat(bx::bitCast<float>(a) ) ); }, true);
 	intParity1<Ty>("ftou_sat",   [](Ty a      ) { return simd_f32_ftou_sat(a);   }, [](uint32_t a) { return refFtouSat(bx::bitCast<float>(a) ); }, true);
-	intParity1<Ty>("f16_fromf32",[](Ty a      ) { return simd_f16_fromf32(a);    }, [](uint32_t a) { return uint32_t(bx::halfFromFloat(bx::bitCast<float>(a) ) ); }, true);
+	intParity1<Ty>("f16_fromf32",[](Ty a      ) { return simd_f16_fromf32(a);    }, [](uint32_t a) { return uint32_t(bx::toHalf(bx::bitCast<float>(a) ) ); }, true);
 	intParity1<Ty>("f16_tof32",  [](Ty a      ) { return simd_f16_tof32(a);      }, [](uint32_t a) { return bx::simd_f16_tof32_ni(bx::simd32_splat(a & 0xffff) ).u32; }, false);
 }
 
@@ -1113,6 +1113,158 @@ TEST_CASE("simd_int_scalar_parity", "[simd]")
 {
 	intParityAll<simd128_t>();
 	intParityAll<simd256_t>();
+}
+
+static uint64_t u64Input(bx::RngMwc& _rng)
+{
+	const uint32_t r  = _rng.gen();
+	const uint64_t lo = _rng.gen();
+	const uint64_t hi = _rng.gen();
+
+	switch (r & 31)
+	{
+	case  0: return 0;
+	case  1: return 1;
+	case  2: return UINT64_MAX;
+	case  3: return UINT64_C(0x8000000000000000);
+	case  4: return UINT64_C(0x7fffffffffffffff);
+	case  5: return UINT64_C(0x8000000000000001);
+	case  6: return UINT64_C(0x00000000ffffffff);
+	case  7: return UINT64_C(0x0000000100000000);
+	case  8: return lo;
+	case  9: return hi << 32;
+	default: break;
+	}
+
+	return (hi << 32) | lo;
+}
+
+static uint64_t halfRangeInput(bx::RngMwc& _rng)
+{
+	const uint32_t r = _rng.gen();
+
+	if (0 == (r & 3) )
+	{
+		return u64Input(_rng);
+	}
+
+	const uint64_t sign     = uint64_t(r >> 31) << 63;
+	const uint64_t exponent = uint64_t(997 + (r >> 2) % 44) << 52;
+	const uint64_t mantissa = ( (uint64_t(_rng.gen() ) << 32) | _rng.gen() ) & bx::kDoubleMantissaMask;
+	const uint64_t cut      = UINT64_C(0x3ffffffff) << ( (r >> 8) % 30);
+	const uint64_t bits     = sign | exponent | (1 == (r & 3) ? mantissa & ~cut : mantissa);
+	return bits;
+}
+
+template<typename Ty, typename SimdFn, typename RefFn>
+static void u64Parity2(const char* _name, SimdFn _simd, RefFn _ref, uint64_t _bMask = UINT64_MAX)
+{
+	constexpr uint32_t kNumLanes = sizeof(Ty)/sizeof(uint64_t);
+	bx::RngMwc rng;
+	uint32_t bad = 0;
+	uint64_t badA = 0, badB = 0, badRef = 0, badSimd = 0;
+
+	for (uint32_t ii = 0; ii < 4096; ++ii)
+	{
+		alignas(sizeof(Ty) ) uint64_t a[kNumLanes];
+		alignas(sizeof(Ty) ) uint64_t b[kNumLanes];
+		alignas(sizeof(Ty) ) uint64_t out[kNumLanes];
+
+		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
+		{
+			const uint32_t pick = rng.gen() & 7;
+
+			a[jj] = u64Input(rng);
+			b[jj] = 0 == pick ? a[jj]
+				: 1 == pick ? a[jj] + 1
+				: 2 == pick ? a[jj] - 1
+				: u64Input(rng)
+				;
+			b[jj] &= _bMask;
+		}
+
+		simd_st(out, _simd(simd_ld<Ty>(a), simd_ld<Ty>(b) ) );
+
+		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
+		{
+			const uint64_t ref = _ref(a[jj], b[jj]);
+
+			if (ref != out[jj] && 0 == bad++)
+			{
+				badA = a[jj]; badB = b[jj]; badRef = ref; badSimd = out[jj];
+			}
+		}
+	}
+
+	INFO(_name << " lanes=" << kNumLanes << ": " << bad << " mismatches, first at 0x" << std::hex << badA << ", 0x" << badB << " ref 0x" << badRef << " simd 0x" << badSimd << std::dec);
+	CHECK(0 == bad);
+}
+
+template<typename Ty, typename SimdFn, typename RefFn>
+static void u64Parity1(const char* _name, SimdFn _simd, RefFn _ref, bool _halfInput)
+{
+	constexpr uint32_t kNumLanes = sizeof(Ty)/sizeof(uint64_t);
+	bx::RngMwc rng;
+	uint32_t bad = 0;
+	uint64_t badA = 0, badRef = 0, badSimd = 0;
+
+	for (uint32_t ii = 0; ii < 4096; ++ii)
+	{
+		alignas(sizeof(Ty) ) uint64_t a[kNumLanes];
+		alignas(sizeof(Ty) ) uint64_t out[kNumLanes];
+
+		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
+		{
+			a[jj] = _halfInput ? halfRangeInput(rng) : u64Input(rng);
+		}
+
+		simd_st(out, _simd(simd_ld<Ty>(a) ) );
+
+		for (uint32_t jj = 0; jj < kNumLanes; ++jj)
+		{
+			const uint64_t ref = _ref(a[jj]);
+
+			if (ref != out[jj] && 0 == bad++)
+			{
+				badA = a[jj]; badRef = ref; badSimd = out[jj];
+			}
+		}
+	}
+
+	INFO(_name << " lanes=" << kNumLanes << ": " << bad << " mismatches, first at 0x" << std::hex << badA << " ref 0x" << badRef << " simd 0x" << badSimd << std::dec);
+	CHECK(0 == bad);
+}
+
+template<typename Ty>
+static void u64ParityAll()
+{
+	u64Parity2<Ty>("u64_add",   [](Ty a, Ty b) { return simd_u64_add(a, b);   }, [](uint64_t a, uint64_t b) { return a + b; });
+	u64Parity2<Ty>("u64_sub",   [](Ty a, Ty b) { return simd_u64_sub(a, b);   }, [](uint64_t a, uint64_t b) { return a - b; });
+	u64Parity2<Ty>("u64_cmplt", [](Ty a, Ty b) { return simd_u64_cmplt(a, b); }, [](uint64_t a, uint64_t b) { return a < b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_cmpgt", [](Ty a, Ty b) { return simd_u64_cmpgt(a, b); }, [](uint64_t a, uint64_t b) { return a > b ? UINT64_MAX : 0; });
+	u64Parity2<Ty>("u64_min",   [](Ty a, Ty b) { return simd_u64_min(a, b);   }, [](uint64_t a, uint64_t b) { return a < b ? a : b; });
+	u64Parity2<Ty>("x64_srl",   [](Ty a, Ty b) { return simd_x64_srl(a, b);   }, [](uint64_t a, uint64_t b) { return a >> b; }, 63);
+	u64Parity2<Ty>("x64_sll",   [](Ty a, Ty b) { return simd_x64_sll(a, b);   }, [](uint64_t a, uint64_t b) { return a << b; }, 63);
+
+	for (int32_t count = 0; count < 64; ++count)
+	{
+		char name[32];
+		bx::snprintf(name, sizeof(name), "x64_srl %d", count);
+		u64Parity1<Ty>(name, [count](Ty a) { return simd_x64_srl(a, count); }, [count](uint64_t a) { return a >> count; }, false);
+
+		bx::snprintf(name, sizeof(name), "x64_sll %d", count);
+		u64Parity1<Ty>(name, [count](Ty a) { return simd_x64_sll(a, count); }, [count](uint64_t a) { return a << count; }, false);
+	}
+
+	u64Parity1<Ty>("splat",       [](Ty) { return simd_splat<Ty>(UINT64_C(0x0123456789abcdef) ); }, [](uint64_t) { return UINT64_C(0x0123456789abcdef); }, false);
+	u64Parity1<Ty>("f16_fromf64", [](Ty a) { return simd_f16_fromf64(a); }, [](uint64_t a) { return uint64_t(bx::toHalf(bx::bitCast<double>(a) ) ); }, true);
+}
+
+TEST_CASE("simd_u64_scalar_parity", "[simd]")
+{
+	u64ParityAll<simd64_t>();
+	u64ParityAll<simd128_t>();
+	u64ParityAll<simd256_t>();
 }
 
 static bool cmpNan(uint32_t _a, uint32_t _b)

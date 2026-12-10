@@ -1976,4 +1976,41 @@ namespace bx
 #endif // BX_SIMD_LANGEXT
 	}
 
+	template<>
+	inline BX_CONSTEXPR_FUNC simd128_ref_t simd128_splat(uint64_t _a)
+	{
+		const simd128_u64_ref_t result = { { _a, _a } };
+		return bitCast<simd128_ref_t>(result);
+	}
+
+	template<>
+	inline BX_CONSTEXPR_FUNC simd128_ref_t simd128_x64_sll(simd128_ref_t _a, int _count)
+	{
+#if BX_SIMD_LANGEXT
+		const simd128_u64_langext_t a       = bitCast<simd128_u64_langext_t>(_a);
+		const simd128_u64_langext_t shifted = a << _count;
+		const simd128_ref_t         result  = bitCast<simd128_ref_t>(shifted);
+		return result;
+#else
+		const simd128_u64_ref_t a = bitCast<simd128_u64_ref_t>(_a);
+		const simd128_u64_ref_t result = { { a.u64[0] << _count, a.u64[1] << _count } };
+		return bitCast<simd128_ref_t>(result);
+#endif // BX_SIMD_LANGEXT
+	}
+
+	template<>
+	inline BX_CONSTEXPR_FUNC simd128_ref_t simd128_x64_srl(simd128_ref_t _a, int _count)
+	{
+#if BX_SIMD_LANGEXT
+		const simd128_u64_langext_t a       = bitCast<simd128_u64_langext_t>(_a);
+		const simd128_u64_langext_t shifted = a >> _count;
+		const simd128_ref_t         result  = bitCast<simd128_ref_t>(shifted);
+		return result;
+#else
+		const simd128_u64_ref_t a = bitCast<simd128_u64_ref_t>(_a);
+		const simd128_u64_ref_t result = { { a.u64[0] >> _count, a.u64[1] >> _count } };
+		return bitCast<simd128_ref_t>(result);
+#endif // BX_SIMD_LANGEXT
+	}
+
 } // namespace bx

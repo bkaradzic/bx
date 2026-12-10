@@ -2985,18 +2985,42 @@ BX_FP_PRECISE_END()
 		return result;
 	}
 
-	inline BX_CONST_FUNC uint16_t halfFromFloat(float _a)
+	inline BX_CONST_FUNC uint16_t toHalf(float _a)
 	{
 		const simd32_t a      = { .u32 = bitCast<uint32_t>(_a) };
 		const simd32_t result = simd_f16_fromf32_ni(a);
 		return uint16_t(result.u32);
 	}
 
-	inline BX_CONST_FUNC float halfToFloat(uint16_t _a)
+	inline BX_CONST_FUNC uint16_t toHalf(double _a)
+	{
+		const simd64_t a      = { .u64 = bitCast<uint64_t>(_a) };
+		const simd64_t result = simd_f16_fromf64_ni(a);
+		return uint16_t(result.u64);
+	}
+
+	template<>
+	inline BX_CONST_FUNC float fromHalf<float>(uint16_t _a)
 	{
 		const simd32_t a      = simd32_splat(uint32_t(_a) );
 		const simd32_t result = simd_f16_tof32_ni(a);
 		return bitCast<float>(result.u32);
+	}
+
+	template<>
+	inline BX_CONST_FUNC double fromHalf<double>(uint16_t _a)
+	{
+		return double(fromHalf<float>(_a) );
+	}
+
+	inline BX_CONST_FUNC uint16_t halfFromFloat(float _a)
+	{
+		return toHalf(_a);
+	}
+
+	inline BX_CONST_FUNC float halfToFloat(uint16_t _a)
+	{
+		return fromHalf<float>(_a);
 	}
 
 } // namespace bx
