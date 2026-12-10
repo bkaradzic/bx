@@ -1632,4 +1632,45 @@ namespace bx
 
 #endif // !BX_SIMD_AVX
 
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_splat(uint64_t _a)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_splat<simd128_t>(_a);
+		result.hi = result.lo;
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_sll(simd256_ref_t _a, int _count)
+	{
+#if BX_SIMD256_LANGEXT
+		const simd256_u64_langext_t a       = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t shifted = a << _count;
+		const simd256_ref_t         result  = bitCast<simd256_ref_t>(shifted);
+		return result;
+#else
+		simd256_ref_t result;
+		result.lo = simd128_x64_sll(_a.lo, _count);
+		result.hi = simd128_x64_sll(_a.hi, _count);
+		return result;
+#endif // BX_SIMD256_LANGEXT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_srl(simd256_ref_t _a, int _count)
+	{
+#if BX_SIMD256_LANGEXT
+		const simd256_u64_langext_t a       = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t shifted = a >> _count;
+		const simd256_ref_t         result  = bitCast<simd256_ref_t>(shifted);
+		return result;
+#else
+		simd256_ref_t result;
+		result.lo = simd128_x64_srl(_a.lo, _count);
+		result.hi = simd128_x64_srl(_a.hi, _count);
+		return result;
+#endif // BX_SIMD256_LANGEXT
+	}
+
 } // namespace bx

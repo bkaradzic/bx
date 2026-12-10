@@ -178,6 +178,27 @@ namespace bx
 	}
 
 	template<typename Ty>
+	BX_SIMD_INLINE Ty simd_u64_cmplt_ni(Ty _a, Ty _b)
+	{
+		const Ty diff    = simd_u64_sub(_a, _b);
+		const Ty ab_xor  = simd_xor(_a, _b);
+		const Ty b_only  = simd_andc(_b, _a);
+		const Ty d_same  = simd_andc(diff, ab_xor);
+		const Ty borrow  = simd_or(b_only, d_same);
+		const Ty msb     = simd_x64_srl(borrow, 63);
+		const Ty zero    = simd_zero<Ty>();
+		const Ty result  = simd_u64_sub(zero, msb);
+		return result;
+	}
+
+	template<typename Ty>
+	BX_SIMD_INLINE Ty simd_u64_cmpgt_ni(Ty _a, Ty _b)
+	{
+		const Ty result = simd_u64_cmplt(_b, _a);
+		return result;
+	}
+
+	template<typename Ty>
 	BX_SIMD_INLINE Ty simd_f64_madd_ni(Ty _a, Ty _b, Ty _c)
 	{
 		const Ty mul    = simd_f64_mul(_a, _b);
@@ -1466,6 +1487,14 @@ BX_FP_PRECISE_END()
 	}
 
 	template<typename Ty>
+	BX_SIMD_INLINE Ty simd_u64_min_ni(Ty _a, Ty _b)
+	{
+		const Ty ltMask = simd_u64_cmplt(_a, _b);
+		const Ty result = simd_selb(ltMask, _a, _b);
+		return result;
+	}
+
+	template<typename Ty>
 	BX_SIMD_INLINE Ty simd_u32_max_ni(Ty _a, Ty _b)
 	{
 		const Ty gtMask = simd_u32_cmpgt(_a, _b);
@@ -1697,6 +1726,77 @@ BX_FP_PRECISE_END()
 		return result;
 	}
 
+	template<int32_t BitT, typename Ty>
+	BX_SIMD_INLINE Ty simd_x64_bit_mask_ni(Ty _count)
+	{
+		const Ty shifted = simd_x64_sll(_count, 63-BitT);
+		const Ty msb     = simd_x64_srl(shifted, 63);
+		const Ty zero    = simd_zero<Ty>();
+		const Ty result  = simd_u64_sub(zero, msb);
+
+		return result;
+	}
+
+	template<typename Ty>
+	BX_SIMD_INLINE Ty simd_x64_srl_ni(Ty _a, Ty _count)
+	{
+		const Ty mask0   = simd_x64_bit_mask_ni<0, Ty>(_count);
+		const Ty srl0    = simd_x64_srl(_a, 1);
+		const Ty r0      = simd_selb(mask0, srl0, _a);
+
+		const Ty mask1   = simd_x64_bit_mask_ni<1, Ty>(_count);
+		const Ty srl1    = simd_x64_srl(r0, 2);
+		const Ty r1      = simd_selb(mask1, srl1, r0);
+
+		const Ty mask2   = simd_x64_bit_mask_ni<2, Ty>(_count);
+		const Ty srl2    = simd_x64_srl(r1, 4);
+		const Ty r2      = simd_selb(mask2, srl2, r1);
+
+		const Ty mask3   = simd_x64_bit_mask_ni<3, Ty>(_count);
+		const Ty srl3    = simd_x64_srl(r2, 8);
+		const Ty r3      = simd_selb(mask3, srl3, r2);
+
+		const Ty mask4   = simd_x64_bit_mask_ni<4, Ty>(_count);
+		const Ty srl4    = simd_x64_srl(r3, 16);
+		const Ty r4      = simd_selb(mask4, srl4, r3);
+
+		const Ty mask5   = simd_x64_bit_mask_ni<5, Ty>(_count);
+		const Ty srl5    = simd_x64_srl(r4, 32);
+		const Ty result  = simd_selb(mask5, srl5, r4);
+
+		return result;
+	}
+
+	template<typename Ty>
+	BX_SIMD_INLINE Ty simd_x64_sll_ni(Ty _a, Ty _count)
+	{
+		const Ty mask0   = simd_x64_bit_mask_ni<0, Ty>(_count);
+		const Ty sll0    = simd_x64_sll(_a, 1);
+		const Ty r0      = simd_selb(mask0, sll0, _a);
+
+		const Ty mask1   = simd_x64_bit_mask_ni<1, Ty>(_count);
+		const Ty sll1    = simd_x64_sll(r0, 2);
+		const Ty r1      = simd_selb(mask1, sll1, r0);
+
+		const Ty mask2   = simd_x64_bit_mask_ni<2, Ty>(_count);
+		const Ty sll2    = simd_x64_sll(r1, 4);
+		const Ty r2      = simd_selb(mask2, sll2, r1);
+
+		const Ty mask3   = simd_x64_bit_mask_ni<3, Ty>(_count);
+		const Ty sll3    = simd_x64_sll(r2, 8);
+		const Ty r3      = simd_selb(mask3, sll3, r2);
+
+		const Ty mask4   = simd_x64_bit_mask_ni<4, Ty>(_count);
+		const Ty sll4    = simd_x64_sll(r3, 16);
+		const Ty r4      = simd_selb(mask4, sll4, r3);
+
+		const Ty mask5   = simd_x64_bit_mask_ni<5, Ty>(_count);
+		const Ty sll5    = simd_x64_sll(r4, 32);
+		const Ty result  = simd_selb(mask5, sll5, r4);
+
+		return result;
+	}
+
 	template<typename Ty>
 	BX_SIMD_INLINE Ty simd_x8_shuffle_ni(Ty _a, Ty _indices)
 	{
@@ -1792,6 +1892,54 @@ BX_FP_PRECISE_END()
 		const Ty is_denorm       = simd_u32_cmplt(f_abs, f_h_norm_min);
 		const Ty is_inf          = simd_u32_cmpgt(f_abs, f_h_inf_max);
 		const Ty is_nan          = simd_u32_cmpgt(f_abs, f_inf);
+
+		const Ty h_em_denorm     = simd_selb(is_denorm, h_denorm, h_norm);
+		const Ty h_em_inf        = simd_selb(is_inf,    h_inf,    h_em_denorm);
+		const Ty h_em            = simd_selb(is_nan,    h_nan,    h_em_inf);
+
+		const Ty result          = simd_or(h_s, h_em);
+		return result;
+	}
+
+	template<typename Ty>
+	BX_SIMD_INLINE Ty simd_f16_fromf64_ni(Ty _a)
+	{
+		const Ty d_s_mask        = simd_splat<Ty>(kDoubleSignMask);
+		const Ty d_m_mask        = simd_splat<Ty>(kDoubleMantissaMask);
+		const Ty d_m_hidden_bit  = simd_splat<Ty>(UINT64_C(0x0010000000000000) );
+		const Ty d_h_rebias      = simd_splat<Ty>(UINT64_C(0x3f00000000000000) );
+		const Ty d_h_norm_min    = simd_splat<Ty>(UINT64_C(0x3f10000000000000) );
+		const Ty d_h_inf_max     = simd_splat<Ty>(UINT64_C(0x40effdffffffffff) );
+		const Ty d_inf           = simd_splat<Ty>(kDoubleExponentMask);
+		const Ty h_round_bias    = simd_splat<Ty>(UINT64_C(0x000001ffffffffff) );
+		const Ty h_inf           = simd_splat<Ty>(uint64_t(kHalfExponentMask) );
+		const Ty h_qnan          = simd_splat<Ty>(UINT64_C(0x0000000000007e00) );
+		const Ty h_denorm_e      = simd_splat<Ty>(uint64_t(1051) );
+		const Ty h_denorm_sa_max = simd_splat<Ty>(uint64_t(54) );
+		const Ty one             = simd_splat<Ty>(uint64_t(1) );
+
+		const Ty d_abs           = simd_andc(_a, d_s_mask);
+		const Ty h_s             = simd_x64_srl(simd_and(_a, d_s_mask), 48);
+		const Ty d_m             = simd_and(d_abs, d_m_mask);
+		const Ty d_e             = simd_x64_srl(d_abs, kDoubleExponentShift);
+
+		const Ty d_rebiased      = simd_u64_sub(d_abs, d_h_rebias);
+		const Ty h_m_odd         = simd_and(simd_x64_srl(d_abs, 42), one);
+		const Ty d_rounded       = simd_u64_add(d_rebiased, simd_u64_add(h_round_bias, h_m_odd) );
+		const Ty h_norm          = simd_x64_srl(d_rounded, 42);
+
+		const Ty d_sig           = simd_or(d_m, d_m_hidden_bit);
+		const Ty h_denorm_sa     = simd_u64_min(simd_u64_sub(h_denorm_e, d_e), h_denorm_sa_max);
+		const Ty h_denorm_half   = simd_u64_sub(simd_x64_srl(simd_x64_sll(one, h_denorm_sa), 1), one);
+		const Ty h_denorm_odd    = simd_and(simd_x64_srl(d_sig, h_denorm_sa), one);
+		const Ty d_denorm        = simd_u64_add(d_sig, simd_u64_add(h_denorm_half, h_denorm_odd) );
+		const Ty h_denorm        = simd_x64_srl(d_denorm, h_denorm_sa);
+
+		const Ty h_nan           = simd_or(h_qnan, simd_x64_srl(d_m, 42) );
+
+		const Ty is_denorm       = simd_u64_cmplt(d_abs, d_h_norm_min);
+		const Ty is_inf          = simd_u64_cmpgt(d_abs, d_h_inf_max);
+		const Ty is_nan          = simd_u64_cmpgt(d_abs, d_inf);
 
 		const Ty h_em_denorm     = simd_selb(is_denorm, h_denorm, h_norm);
 		const Ty h_em_inf        = simd_selb(is_inf,    h_inf,    h_em_denorm);

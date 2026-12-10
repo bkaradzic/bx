@@ -1454,6 +1454,66 @@ namespace bx
 	template<typename Ty>
 	Ty simd_u32_cmpgt(Ty _a, Ty _b);
 
+	/// Per-lane u64 add: `_a + _b`.
+	///
+	/// @param[in] _a First operand.
+	/// @param[in] _b Second operand.
+	///
+	/// @returns Per-lane sum.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_u64_add(Ty _a, Ty _b);
+
+	/// Per-lane u64 subtract: `_a - _b`.
+	///
+	/// @param[in] _a Minuend.
+	/// @param[in] _b Subtrahend.
+	///
+	/// @returns Per-lane difference.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_u64_sub(Ty _a, Ty _b);
+
+	/// Per-lane u64 compare less-than. Lanes set to all-ones if `_a < _b`.
+	///
+	/// @param[in] _a First operand.
+	/// @param[in] _b Second operand.
+	///
+	/// @returns Per-lane comparison mask.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_u64_cmplt(Ty _a, Ty _b);
+
+	/// Per-lane u64 compare greater-than. Lanes set to all-ones if `_a > _b`.
+	///
+	/// @param[in] _a First operand.
+	/// @param[in] _b Second operand.
+	///
+	/// @returns Per-lane comparison mask.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_u64_cmpgt(Ty _a, Ty _b);
+
+	/// Per-lane u64 minimum.
+	///
+	/// @param[in] _a First operand.
+	/// @param[in] _b Second operand.
+	///
+	/// @returns Per-lane minimum.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_u64_min(Ty _a, Ty _b);
+
 	/// Per-lane i32 compare not-equal, less-or-equal, greater-or-equal (masks).
 	///
 	/// @remark Widths: simd32, simd64, simd128, simd256.
@@ -1547,7 +1607,7 @@ namespace bx
 	Ty simd_u32_reversebits(Ty _a);
 
 	/// Per-lane f32 to half (in the low 16 bits of the lane) and back, the same
-	/// bits as bx::halfFromFloat / bx::halfToFloat.
+	/// bits as bx::toHalf / bx::fromHalf.
 	///
 	/// @remark Widths: simd32, simd64, simd128, simd256.
 	///
@@ -1556,6 +1616,14 @@ namespace bx
 
 	template<typename Ty>
 	Ty simd_f16_tof32(Ty _a);
+
+	/// Per-lane f64 to half (in the low 16 bits of the lane), the same bits as
+	/// bx::toHalf.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_f16_fromf64(Ty _a);
 
 	/// Broadcast float value to all lanes.
 	///
@@ -1589,6 +1657,17 @@ namespace bx
 	///
 	template<typename Ty>
 	Ty simd_splat(double _a);
+
+	/// Broadcast uint64 value to all 64-bit lanes.
+	///
+	/// @param[in] _a Value to broadcast.
+	///
+	/// @returns Register with all 64-bit lanes set to `_a`.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_splat(uint64_t _a);
 
 	/// Zero all lanes.
 	///
@@ -1756,6 +1835,56 @@ namespace bx
 	///
 	template<typename Ty>
 	Ty simd_x32_sll(Ty _a, Ty _count);
+
+	/// Per-lane 64-bit shift right logical.
+	///
+	/// @param[in] _a Input register.
+	/// @param[in] _count Number of bits to shift.
+	///
+	/// @returns Per-lane logical right shift.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_x64_srl(Ty _a, int _count);
+
+	/// Per-lane 64-bit shift right logical with per-lane variable count.
+	///
+	/// @param[in] _a Input register.
+	/// @param[in] _count Per-lane shift counts.
+	///
+	/// @returns Per-lane logical right shift, where each lane is shifted by the
+	///   matching lane in `_count`.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_x64_srl(Ty _a, Ty _count);
+
+	/// Per-lane 64-bit shift left logical.
+	///
+	/// @param[in] _a Input register.
+	/// @param[in] _count Number of bits to shift.
+	///
+	/// @returns Per-lane logical left shift.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_x64_sll(Ty _a, int _count);
+
+	/// Per-lane 64-bit shift left logical with per-lane variable count.
+	///
+	/// @param[in] _a Input register.
+	/// @param[in] _count Per-lane shift counts.
+	///
+	/// @returns Per-lane logical left shift, where each lane is shifted by the
+	///   matching lane in `_count`.
+	///
+	/// @remark Widths: simd64, simd128, simd256.
+	///
+	template<typename Ty>
+	Ty simd_x64_sll(Ty _a, Ty _count);
 
 	/// Bitwise OR-complement: `_a | ~_b`.
 	///

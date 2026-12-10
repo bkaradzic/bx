@@ -1064,4 +1064,22 @@ namespace bx
 		return wasm_i64x2_sub(_a, _b);
 	}
 
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_splat(uint64_t _a)
+	{
+		return wasm_i64x2_splat(int64_t(_a) );
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_sll(simd128_wasm_t _a, int _count)
+	{
+		return wasm_i64x2_shl(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_wasm_t simd128_x64_srl(simd128_wasm_t _a, int _count)
+	{
+		return wasm_u64x2_shr(_a, _count);
+	}
+
 } // namespace bx

@@ -43,26 +43,32 @@ TEST_CASE("uint32_lcm", "[simd_t]")
 	REQUIRE(  80 == bx::simd32_u32_lcm(bx::simd32_splat(uint32_t(16)), bx::simd32_splat(uint32_t(20))).u32 );
 }
 
-TEST_CASE("halfTo/FromFloat", "[simd_t]")
+TEST_CASE("toHalf/fromHalf", "[simd_t]")
 {
 	for (uint32_t ii = 0; ii < 0x7c00; ++ii)
 	{
 		const uint16_t orig = uint16_t(ii);
-		const float    htf = bx::halfToFloat(orig);
-		const uint16_t hff = bx::halfFromFloat(htf);
+		const float    htf = bx::fromHalf<float>(orig);
+		const uint16_t hff = bx::toHalf(htf);
 		REQUIRE(orig == hff);
 	}
 
 	for (uint32_t ii = 0x8000; ii < 0xfc00; ++ii)
 	{
 		const uint16_t orig = uint16_t(ii);
-		const float    htf = bx::halfToFloat(orig);
-		const uint16_t hff = bx::halfFromFloat(htf);
+		const float    htf = bx::fromHalf<float>(orig);
+		const uint16_t hff = bx::toHalf(htf);
 		REQUIRE(orig == hff);
+	}
+
+	for (uint32_t ii = 0; ii < 0x10000; ++ii)
+	{
+		const uint16_t orig = uint16_t(ii);
+		REQUIRE(bx::toHalf(bx::fromHalf<float>(orig) ) == bx::toHalf(bx::fromHalf<double>(orig) ) );
 	}
 }
 
-TEST_CASE("halfFromFloat rounding", "[simd_t]")
+TEST_CASE("toHalf rounding", "[simd_t]")
 {
 	struct { uint32_t f; uint16_t h; } const rows[] =
 	{
@@ -85,8 +91,46 @@ TEST_CASE("halfFromFloat rounding", "[simd_t]")
 
 	for (const auto& row : rows)
 	{
-		REQUIRE(row.h == bx::halfFromFloat(bx::bitCast<float>(row.f) ) );
+		REQUIRE(row.h == bx::toHalf(bx::bitCast<float>(row.f) ) );
 		REQUIRE(row.h == uint16_t(bx::simd_f16_fromf32(bx::simd32_splat(row.f) ).u32) );
+		REQUIRE(row.h == bx::toHalf(double(bx::bitCast<float>(row.f) ) ) );
+	}
+}
+
+TEST_CASE("toHalf double rounding", "[simd_t]")
+{
+	struct { uint64_t d; uint16_t h; } const rows[] =
+	{
+		{ UINT64_C(0x3ff0020000000000), 0x3c00 },
+		{ UINT64_C(0x3ff0020000010000), 0x3c01 },
+		{ UINT64_C(0x3ff0060000000000), 0x3c02 },
+		{ UINT64_C(0x40effc0000000000), 0x7bff },
+		{ UINT64_C(0x40effdffffffffff), 0x7bff },
+		{ UINT64_C(0x40effe0000000000), 0x7c00 },
+		{ UINT64_C(0xc0f0000000000000), 0xfc00 },
+		{ UINT64_C(0x7ff0000000000000), 0x7c00 },
+		{ UINT64_C(0x3e70000000000000), 0x0001 },
+		{ UINT64_C(0x3e60000000000000), 0x0000 },
+		{ UINT64_C(0x3e60000000000001), 0x0001 },
+		{ UINT64_C(0x3e78000000000000), 0x0002 },
+		{ UINT64_C(0x3f0ffc0000000000), 0x0400 },
+		{ UINT64_C(0x0000000000000001), 0x0000 },
+		{ UINT64_C(0x8000000000000000), 0x8000 },
+		{ UINT64_C(0x7ff8000000000000), 0x7e00 },
+		{ UINT64_C(0x7ff0000000000001), 0x7e00 },
+		{ UINT64_C(0x7ff0040000000000), 0x7e01 },
+		{ UINT64_C(0xfff8000000000000), 0xfe00 },
+	};
+
+	for (const auto& row : rows)
+	{
+		REQUIRE(row.h == bx::toHalf(bx::bitCast<double>(row.d) ) );
+	}
+
+	for (uint64_t ii = 0; ii < UINT64_C(0x100000000); ii += 0x1001)
+	{
+		const float f = bx::bitCast<float>(uint32_t(ii) );
+		REQUIRE(bx::toHalf(f) == bx::toHalf(double(f) ) );
 	}
 }
 

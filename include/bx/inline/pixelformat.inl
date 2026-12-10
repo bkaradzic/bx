@@ -410,13 +410,13 @@ namespace bx
 	inline void packR16F(void* _dst, const float* _src)
 	{
 		uint16_t* dst = (uint16_t*)_dst;
-		dst[0] = halfFromFloat(_src[0]);
+		dst[0] = toHalf(_src[0]);
 	}
 
 	inline void unpackR16F(float* _dst, const void* _src)
 	{
 		const uint16_t* src = (const uint16_t*)_src;
-		_dst[0] = halfToFloat(src[0]);
+		_dst[0] = fromHalf<float>(src[0]);
 		_dst[1] = 0.0f;
 		_dst[2] = 0.0f;
 		_dst[3] = 1.0f;
@@ -494,15 +494,15 @@ namespace bx
 	inline void packRg16F(void* _dst, const float* _src)
 	{
 		uint16_t* dst = (uint16_t*)_dst;
-		dst[0] = halfFromFloat(_src[0]);
-		dst[1] = halfFromFloat(_src[1]);
+		dst[0] = toHalf(_src[0]);
+		dst[1] = toHalf(_src[1]);
 	}
 
 	inline void unpackRg16F(float* _dst, const void* _src)
 	{
 		const uint16_t* src = (const uint16_t*)_src;
-		_dst[0] = halfToFloat(src[0]);
-		_dst[1] = halfToFloat(src[1]);
+		_dst[0] = fromHalf<float>(src[0]);
+		_dst[1] = fromHalf<float>(src[1]);
 		_dst[2] = 0.0f;
 		_dst[3] = 1.0f;
 	}
@@ -587,19 +587,19 @@ namespace bx
 	inline void packRgba16F(void* _dst, const float* _src)
 	{
 		uint16_t* dst = (uint16_t*)_dst;
-		dst[0] = halfFromFloat(_src[0]);
-		dst[1] = halfFromFloat(_src[1]);
-		dst[2] = halfFromFloat(_src[2]);
-		dst[3] = halfFromFloat(_src[3]);
+		dst[0] = toHalf(_src[0]);
+		dst[1] = toHalf(_src[1]);
+		dst[2] = toHalf(_src[2]);
+		dst[3] = toHalf(_src[3]);
 	}
 
 	inline void unpackRgba16F(float* _dst, const void* _src)
 	{
 		const uint16_t* src = (const uint16_t*)_src;
-		_dst[0] = halfToFloat(src[0]);
-		_dst[1] = halfToFloat(src[1]);
-		_dst[2] = halfToFloat(src[2]);
-		_dst[3] = halfToFloat(src[3]);
+		_dst[0] = fromHalf<float>(src[0]);
+		_dst[1] = fromHalf<float>(src[1]);
+		_dst[2] = fromHalf<float>(src[2]);
+		_dst[3] = fromHalf<float>(src[3]);
 	}
 
 	// R24
@@ -966,18 +966,18 @@ namespace bx
 	inline void packRG11B10F(void* _dst, const float* _src)
 	{
 		*( (uint32_t*)_dst) = 0
-			| ( (halfFromFloat(_src[0])>> 4) &      0x7ff)
-			| ( (halfFromFloat(_src[1])<< 7) &   0x3ff800)
-			| ( (halfFromFloat(_src[2])<<17) & 0xffc00000)
+			| ( (toHalf(_src[0])>> 4) &      0x7ff)
+			| ( (toHalf(_src[1])<< 7) &   0x3ff800)
+			| ( (toHalf(_src[2])<<17) & 0xffc00000)
 			;
 	}
 
 	inline void unpackRG11B10F(float* _dst, const void* _src)
 	{
 		uint32_t packed = *( (const uint32_t*)_src);
-		_dst[0] = halfToFloat( (packed<< 4) & 0x7ff0);
-		_dst[1] = halfToFloat( (packed>> 7) & 0x7ff0);
-		_dst[2] = halfToFloat( (packed>>17) & 0x7fe0);
+		_dst[0] = fromHalf<float>( (packed<< 4) & 0x7ff0);
+		_dst[1] = fromHalf<float>( (packed>> 7) & 0x7ff0);
+		_dst[2] = fromHalf<float>( (packed>>17) & 0x7fe0);
 		_dst[3] = 1.0f;
 	}
 } // namespace bx

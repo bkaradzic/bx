@@ -1370,4 +1370,27 @@ namespace bx
 		return _mm_castsi128_ps(result);
 	}
 
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_sse_t simd128_splat(uint64_t _a)
+	{
+		const __m128i tmp = _mm_set1_epi64x(int64_t(_a) );
+		return _mm_castsi128_ps(tmp);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_sse_t simd128_x64_sll(simd128_sse_t _a, int _count)
+	{
+		const __m128i a      = _mm_castps_si128(_a);
+		const __m128i result = _mm_slli_epi64(a, _count);
+		return _mm_castsi128_ps(result);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd128_sse_t simd128_x64_srl(simd128_sse_t _a, int _count)
+	{
+		const __m128i a      = _mm_castps_si128(_a);
+		const __m128i result = _mm_srli_epi64(a, _count);
+		return _mm_castsi128_ps(result);
+	}
+
 } // namespace bx
