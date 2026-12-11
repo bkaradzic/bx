@@ -1081,39 +1081,19 @@ namespace bx
 	template<>
 	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_f64_madd(simd256_ref_t _a, simd256_ref_t _b, simd256_ref_t _c)
 	{
-#if BX_SIMD256_LANGEXT
-		const simd256_f64_langext_t a      = bitCast<simd256_f64_langext_t>(_a);
-		const simd256_f64_langext_t b      = bitCast<simd256_f64_langext_t>(_b);
-		const simd256_f64_langext_t c      = bitCast<simd256_f64_langext_t>(_c);
-		const simd256_f64_langext_t prod   = a * b;
-		const simd256_f64_langext_t sum    = prod + c;
-		const simd256_ref_t         result = bitCast<simd256_ref_t>(sum);
-		return result;
-#else
 		simd256_ref_t result;
 		result.lo = simd128_f64_madd(_a.lo, _b.lo, _c.lo);
 		result.hi = simd128_f64_madd(_a.hi, _b.hi, _c.hi);
 		return result;
-#endif // BX_SIMD256_LANGEXT
 	}
 
 	template<>
 	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_f64_nmsub(simd256_ref_t _a, simd256_ref_t _b, simd256_ref_t _c)
 	{
-#if BX_SIMD256_LANGEXT
-		const simd256_f64_langext_t a      = bitCast<simd256_f64_langext_t>(_a);
-		const simd256_f64_langext_t b      = bitCast<simd256_f64_langext_t>(_b);
-		const simd256_f64_langext_t c      = bitCast<simd256_f64_langext_t>(_c);
-		const simd256_f64_langext_t prod   = a * b;
-		const simd256_f64_langext_t diff   = c - prod;
-		const simd256_ref_t         result = bitCast<simd256_ref_t>(diff);
-		return result;
-#else
 		simd256_ref_t result;
 		result.lo = simd128_f64_nmsub(_a.lo, _b.lo, _c.lo);
 		result.hi = simd128_f64_nmsub(_a.hi, _b.hi, _c.hi);
 		return result;
-#endif // BX_SIMD256_LANGEXT
 	}
 
 	template<>
@@ -1152,21 +1132,10 @@ namespace bx
 	template<>
 	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_f64_lerp(simd256_ref_t _a, simd256_ref_t _b, simd256_ref_t _s)
 	{
-#if BX_SIMD256_LANGEXT
-		const simd256_f64_langext_t a       = bitCast<simd256_f64_langext_t>(_a);
-		const simd256_f64_langext_t b       = bitCast<simd256_f64_langext_t>(_b);
-		const simd256_f64_langext_t s       = bitCast<simd256_f64_langext_t>(_s);
-		const simd256_f64_langext_t diff    = b - a;
-		const simd256_f64_langext_t scaled  = diff * s;
-		const simd256_f64_langext_t sum     = a + scaled;
-		const simd256_ref_t    result  = bitCast<simd256_ref_t>(sum);
-		return result;
-#else
 		simd256_ref_t result;
 		result.lo = simd128_f64_lerp(_a.lo, _b.lo, _s.lo);
 		result.hi = simd128_f64_lerp(_a.hi, _b.hi, _s.hi);
 		return result;
-#endif // BX_SIMD256_LANGEXT
 	}
 
 	template<>
@@ -1645,8 +1614,8 @@ namespace bx
 	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_sll(simd256_ref_t _a, int _count)
 	{
 #if BX_SIMD256_LANGEXT
-		const simd256_u64_langext_t a       = bitCast<simd256_u64_langext_t>(_a);
-		const simd256_u64_langext_t shifted = a << _count;
+		const simd256_u64_langext_t aa      = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t shifted = aa << _count;
 		const simd256_ref_t         result  = bitCast<simd256_ref_t>(shifted);
 		return result;
 #else
@@ -1661,8 +1630,8 @@ namespace bx
 	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_srl(simd256_ref_t _a, int _count)
 	{
 #if BX_SIMD256_LANGEXT
-		const simd256_u64_langext_t a       = bitCast<simd256_u64_langext_t>(_a);
-		const simd256_u64_langext_t shifted = a >> _count;
+		const simd256_u64_langext_t aa      = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t shifted = aa >> _count;
 		const simd256_ref_t         result  = bitCast<simd256_ref_t>(shifted);
 		return result;
 #else
@@ -1671,6 +1640,252 @@ namespace bx
 		result.hi = simd128_x64_srl(_a.hi, _count);
 		return result;
 #endif // BX_SIMD256_LANGEXT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_neg(simd256_ref_t _a)
+	{
+#if BX_SIMD256_LANGEXT
+		const simd256_u64_langext_t aa     = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t neg    = -aa;
+		const simd256_ref_t         result = bitCast<simd256_ref_t>(neg);
+		return result;
+#else
+		simd256_ref_t result;
+		result.lo = simd128_i64_neg(_a.lo);
+		result.hi = simd128_i64_neg(_a.hi);
+		return result;
+#endif // BX_SIMD256_LANGEXT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_cmplt(simd256_ref_t _a, simd256_ref_t _b)
+	{
+#if BX_SIMD256_LANGEXT
+		const simd256_u64_langext_t aa     = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t bb     = bitCast<simd256_u64_langext_t>(_b);
+		const auto                  cmp    = aa < bb;
+		const simd256_ref_t         result = bitCast<simd256_ref_t>(cmp);
+		return result;
+#else
+		simd256_ref_t result;
+		result.lo = simd128_u64_cmplt(_a.lo, _b.lo);
+		result.hi = simd128_u64_cmplt(_a.hi, _b.hi);
+		return result;
+#endif // BX_SIMD256_LANGEXT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_cmpgt(simd256_ref_t _a, simd256_ref_t _b)
+	{
+#if BX_SIMD256_LANGEXT
+		const simd256_u64_langext_t aa     = bitCast<simd256_u64_langext_t>(_a);
+		const simd256_u64_langext_t bb     = bitCast<simd256_u64_langext_t>(_b);
+		const auto                  cmp    = aa > bb;
+		const simd256_ref_t         result = bitCast<simd256_ref_t>(cmp);
+		return result;
+#else
+		simd256_ref_t result;
+		result.lo = simd128_u64_cmpgt(_a.lo, _b.lo);
+		result.hi = simd128_u64_cmpgt(_a.hi, _b.hi);
+		return result;
+#endif // BX_SIMD256_LANGEXT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_min(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_u64_min(_a.lo, _b.lo);
+		result.hi = simd128_u64_min(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_sra(simd256_ref_t _a, int _count)
+	{
+#if BX_SIMD256_LANGEXT
+		const simd256_i64_langext_t aa      = bitCast<simd256_i64_langext_t>(_a);
+		const simd256_i64_langext_t shifted = aa >> _count;
+		const simd256_ref_t         result  = bitCast<simd256_ref_t>(shifted);
+		return result;
+#else
+		simd256_ref_t result;
+		result.lo = simd128_x64_sra(_a.lo, _count);
+		result.hi = simd128_x64_sra(_a.hi, _count);
+		return result;
+#endif // BX_SIMD256_LANGEXT
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_srl(simd256_ref_t _a, simd256_ref_t _count)
+	{
+		return simd_x64_srl_ni<simd256_ref_t>(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_sll(simd256_ref_t _a, simd256_ref_t _count)
+	{
+		return simd_x64_sll_ni<simd256_ref_t>(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_x64_sra(simd256_ref_t _a, simd256_ref_t _count)
+	{
+		return simd_x64_sra_ni<simd256_ref_t>(_a, _count);
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_abs(simd256_ref_t _a)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_abs(_a.lo);
+		result.hi = simd128_i64_abs(_a.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_mul(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_u64_mul(_a.lo, _b.lo);
+		result.hi = simd128_u64_mul(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_cmpeq(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_cmpeq(_a.lo, _b.lo);
+		result.hi = simd128_i64_cmpeq(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_cmplt(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_cmplt(_a.lo, _b.lo);
+		result.hi = simd128_i64_cmplt(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_cmpgt(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_cmpgt(_a.lo, _b.lo);
+		result.hi = simd128_i64_cmpgt(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_min(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_min(_a.lo, _b.lo);
+		result.hi = simd128_i64_min(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_max(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_max(_a.lo, _b.lo);
+		result.hi = simd128_i64_max(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_clamp(simd256_ref_t _a, simd256_ref_t _min, simd256_ref_t _max)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_clamp(_a.lo, _min.lo, _max.lo);
+		result.hi = simd128_i64_clamp(_a.hi, _min.hi, _max.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_max(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_u64_max(_a.lo, _b.lo);
+		result.hi = simd128_u64_max(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_clamp(simd256_ref_t _a, simd256_ref_t _min, simd256_ref_t _max)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_u64_clamp(_a.lo, _min.lo, _max.lo);
+		result.hi = simd128_u64_clamp(_a.hi, _min.hi, _max.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_div(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_div(_a.lo, _b.lo);
+		result.hi = simd128_i64_div(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_mod(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_mod(_a.lo, _b.lo);
+		result.hi = simd128_i64_mod(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_div(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_u64_div(_a.lo, _b.lo);
+		result.hi = simd128_u64_div(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_u64_mod(simd256_ref_t _a, simd256_ref_t _b)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_u64_mod(_a.lo, _b.lo);
+		result.hi = simd128_u64_mod(_a.hi, _b.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_i64_itof(simd256_ref_t _a)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_i64_itof(_a.lo);
+		result.hi = simd128_i64_itof(_a.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_f64_ftoi_trunc(simd256_ref_t _a)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_f64_ftoi_trunc(_a.lo);
+		result.hi = simd128_f64_ftoi_trunc(_a.hi);
+		return result;
+	}
+
+	template<>
+	BX_SIMD_FORCE_INLINE simd256_ref_t simd256_f64_ftoi_round(simd256_ref_t _a)
+	{
+		simd256_ref_t result;
+		result.lo = simd128_f64_ftoi_round(_a.lo);
+		result.hi = simd128_f64_ftoi_round(_a.hi);
+		return result;
 	}
 
 } // namespace bx

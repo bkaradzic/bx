@@ -32,7 +32,7 @@
 			)
 #endif // BX_CONFIG_SUPPORTS_THREADING
 
-/// Use fused multiply-add instructions for bx::mad and simd_f32_madd/msub/nmsub.
+/// Use fused multiply-add instructions for bx::mad, simd_f32_madd/msub/nmsub and simd_f64_madd/nmsub.
 #ifndef BX_CONFIG_FMA
 #	if BX_CPU_X86 \
 	&& (defined(__FMA__) || (BX_COMPILER_MSVC && defined(__AVX2__) ) )

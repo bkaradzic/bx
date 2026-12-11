@@ -2987,30 +2987,32 @@ BX_FP_PRECISE_END()
 
 	inline BX_CONST_FUNC uint16_t toHalf(float _a)
 	{
-		const simd32_t a      = { .u32 = bitCast<uint32_t>(_a) };
-		const simd32_t result = simd_f16_fromf32_ni(a);
+		const simd32_t value  = { .u32 = bitCast<uint32_t>(_a) };
+		const simd32_t result = simd_f16_fromf32_ni(value);
 		return uint16_t(result.u32);
 	}
 
 	inline BX_CONST_FUNC uint16_t toHalf(double _a)
 	{
-		const simd64_t a      = { .u64 = bitCast<uint64_t>(_a) };
-		const simd64_t result = simd_f16_fromf64_ni(a);
+		const simd64_t value  = { .u64 = bitCast<uint64_t>(_a) };
+		const simd64_t result = simd_f16_fromf64_ni(value);
 		return uint16_t(result.u64);
 	}
 
 	template<>
 	inline BX_CONST_FUNC float fromHalf<float>(uint16_t _a)
 	{
-		const simd32_t a      = simd32_splat(uint32_t(_a) );
-		const simd32_t result = simd_f16_tof32_ni(a);
+		const simd32_t value  = simd32_splat(uint32_t(_a) );
+		const simd32_t result = simd_f16_tof32_ni(value);
 		return bitCast<float>(result.u32);
 	}
 
 	template<>
 	inline BX_CONST_FUNC double fromHalf<double>(uint16_t _a)
 	{
-		return double(fromHalf<float>(_a) );
+		const simd64_t value  = simd64_splat(uint64_t(_a) );
+		const simd64_t result = simd_f16_tof64_ni(value);
+		return bitCast<double>(result.u64);
 	}
 
 	inline BX_CONST_FUNC uint16_t halfFromFloat(float _a)
