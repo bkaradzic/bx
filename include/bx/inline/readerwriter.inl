@@ -311,6 +311,12 @@ namespace bx
 		return _writer->write(_data, _size, _err);
 	}
 
+	inline void flush(WriterI* _writer, Error* _err)
+	{
+		BX_ERROR_SCOPE(_err);
+		_writer->write(NULL, 0, _err);
+	}
+
 	inline int32_t writeRep(WriterI* _writer, uint8_t _byte, int32_t _size, Error* _err)
 	{
 		BX_ERROR_SCOPE(_err);

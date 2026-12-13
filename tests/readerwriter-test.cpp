@@ -4,6 +4,7 @@
  */
 
 #include "test.h"
+#include <bx/file.h>
 #include <bx/readerwriter.h>
 
 TEST_CASE("writeLE", "")
@@ -52,4 +53,13 @@ TEST_CASE("writeRep", "")
 	{
 		REQUIRE(0xfb == tmp[ii]);
 	}
+}
+
+TEST_CASE("write 0 bytes flushes", "[readerwriter]")
+{
+	bx::Error err;
+	REQUIRE(0 == bx::getNullOut()->write(NULL, 0, &err) );
+	REQUIRE(0 == bx::getStdOut()->write(NULL, 0, &err) );
+	REQUIRE(0 == bx::getStdErr()->write(NULL, 0, &err) );
+	REQUIRE(err.isOk() );
 }
