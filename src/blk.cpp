@@ -564,7 +564,7 @@ namespace bx
 
 		void pointerAllocatorRelease(AllocatorHandle _allocator)
 		{
-			const uintptr_t offset = uintptr_t(getAllocator(_allocator) ) - uintptr_t(s_sharedPointerAllocators);
+			const uintptr_t offset = uintptr_t(s_allocators[_allocator.idx]) - uintptr_t(s_sharedPointerAllocators);
 
 			if (offset >= sizeof(s_sharedPointerAllocators) )
 			{
