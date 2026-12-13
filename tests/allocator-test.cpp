@@ -196,3 +196,26 @@ TEST_CASE("BX_NEW_PTR and deletePtr", "[blk]")
 	object = NULL;
 	bx::deletePtr(object);
 }
+
+TEST_CASE("Heap blocks whose size isn't a power of two", "[heap]")
+{
+	void* ptrs[64];
+
+	for (uint32_t round = 0; round < 2; ++round)
+	{
+		for (uint32_t ii = 0; ii < BX_COUNTOF(ptrs); ++ii)
+		{
+			ptrs[ii] = bx::malloc(3000);
+			REQUIRE(nullptr != ptrs[ii]);
+			bx::memSet(ptrs[ii], uint8_t(ii), 3000);
+		}
+
+		for (uint32_t ii = 0; ii < BX_COUNTOF(ptrs); ++ii)
+		{
+			REQUIRE(uint8_t(ii) == ( (const uint8_t*)ptrs[ii])[2999]);
+			bx::free(ptrs[ii]);
+		}
+	}
+
+	bx::heapThreadTrim();
+}
