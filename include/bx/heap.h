@@ -64,12 +64,14 @@ namespace bx
 			Balanced,   //!< New blocks up to `BX_CONFIG_HEAP_BALANCED_SPLIT` bytes from `ThreadSpanAllocatorT`, larger from `SharedSpanAllocatorT`; `getHeapAllocator` resizes a block within its heap, `realloc` picks by the new size.
 			Throughput, //!< Thread owned span pages, unbounded thread free lists, `ThreadSpanAllocatorT`.
 			Footprint,  //!< Shared span pages, bounded thread caches, `SharedSpanAllocatorT`.
+			Crt,        //!< C runtime's `malloc`, no span allocators: memory checkers (AddressSanitizer, page heap) see every block.
 
 			Count
 		};
 	};
 
-	/// Selects the heap, call before the first allocation. Default is `Heap::Balanced`.
+	/// Selects the heap, call before the first allocation. Default is `Heap::Balanced`, `Heap::Crt`
+	/// under AddressSanitizer.
 	///
 	/// @param[in] _heap Heap.
 	///

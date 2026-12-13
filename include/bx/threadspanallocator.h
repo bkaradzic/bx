@@ -200,6 +200,8 @@ namespace bx
 		static constexpr uint32_t kMaxEmptySegments = BX_CONFIG_HEAP_THREAD_SPAN_EMPTY_SEGMENTS;
 		static constexpr uint32_t kPurgeDelayMs     = BX_CONFIG_HEAP_THREAD_SPAN_PURGE_DELAY_MS;
 		static constexpr uint32_t kSweepDelayMs     = BX_CONFIG_HEAP_THREAD_SPAN_SWEEP_DELAY_MS;
+		static constexpr bool     kHeapCheck        = 0 != BX_CONFIG_HEAP_CHECK;
+		static constexpr uint8_t  kFreeFill         = 0xdb;
 		static constexpr uint32_t kFirstLargeClass  = kNumClasses - (kMaxLargeSize/kSliceSize - 1);
 		static constexpr uintptr_t kRemoteAbandoned = 1;
 		static constexpr uint32_t kMapAddressBits   = BX_ARCH_64BIT ? 48 : 32;
@@ -227,6 +229,9 @@ namespace bx
 		static void     mapSegment(const Segment* _segment, bool _present);
 		static void     lockHeap(Heap* _heap);
 		static void     unlockHeap(Heap* _heap);
+		static void     checkMark(void* _ptr);
+		static void     checkFill(void* _ptr);
+		static void     checkNode(FreeNode* _node, const char* _where);
 
 		void     initClasses();
 		uint32_t sizeToClass(size_t _size) const;

@@ -115,6 +115,13 @@ static_assert(2 <= BX_CONFIG_MAX_ALLOCATOR_HANDLES && BX_CONFIG_MAX_ALLOCATOR_HA
 #	define BX_CONFIG_HEAP_THREAD_SPAN_EMPTY_SEGMENTS 4
 #endif // BX_CONFIG_HEAP_THREAD_SPAN_EMPTY_SEGMENTS
 
+/// Checks `ThreadSpanAllocatorT` free blocks, for debugging: a freed block is filled, and one
+/// written after it was freed (or whose free list link isn't a block of its size) stops with
+/// what's in it when it's handed out again. Slow.
+#ifndef BX_CONFIG_HEAP_CHECK
+#	define BX_CONFIG_HEAP_CHECK 0
+#endif // BX_CONFIG_HEAP_CHECK
+
 /// Time in milliseconds pages of empty segments are kept before they're returned to the OS.
 #ifndef BX_CONFIG_HEAP_SHARED_SPAN_PURGE_DELAY_MS
 #	define BX_CONFIG_HEAP_SHARED_SPAN_PURGE_DELAY_MS 10

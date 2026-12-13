@@ -299,6 +299,20 @@ namespace bx
 			ImplementAllocatorBlkInterfaceT<BlkT> blkImpl;
 		};
 
+		struct CrtHolder
+		{
+			CrtAllocator crt;
+		};
+
+		struct CrtState : public CrtHolder, public HeapState
+		{
+			CrtState()
+				: HeapState(&crt)
+			{
+				blkI = &crt;
+			}
+		};
+
 		using ThroughputState = HeapStateT<ThreadSpanAllocatorBase>;
 		using FootprintState  = HeapStateT<SharedSpanAllocatorBase>;
 
@@ -368,7 +382,7 @@ namespace bx
 		};
 
 		AllocatorBlkI*      s_heapUpstream = NULL;
-		Heap::Enum          s_heapSelected = Heap::Balanced;
+		Heap::Enum          s_heapSelected = BX_SANITIZER_ADDRESS ? Heap::Crt : Heap::Balanced;
 		HeapState* volatile s_heapState    = NULL;
 		SpanFront           s_front        = { 0, NULL, NULL };
 
@@ -457,6 +471,10 @@ namespace bx
 				threadLimit = kBalancedSplit + 1;
 				state       = balanced;
 			}
+			else if (Heap::Crt == s_heapSelected)
+			{
+				state = BX_PLACEMENT_NEW(_storage, CrtState);
+			}
 			else if (Heap::Footprint == s_heapSelected)
 			{
 				FootprintState* footprint = BX_PLACEMENT_NEW(_storage, FootprintState)(getSegmentUpstream(), getLargeUpstream() );
@@ -481,7 +499,8 @@ namespace bx
 		{
 			alignas(ThroughputState)
 			alignas(FootprintState)
-			alignas(BalancedState) static uint8_t s_stateStorage[max(sizeof(ThroughputState), sizeof(FootprintState), sizeof(BalancedState) )];
+			alignas(BalancedState)
+			alignas(CrtState) static uint8_t s_stateStorage[max(sizeof(ThroughputState), sizeof(FootprintState), sizeof(BalancedState), sizeof(CrtState) )];
 			static HeapState* s_state = constructHeapState(s_stateStorage);
 			return *s_state;
 		}
@@ -537,8 +556,6 @@ namespace bx
 			{
 				return shared->allocSpan(_size, _alignment, _location);
 			}
-
-			return alignedAllocFirst(_size, _alignment, _location);
 		}
 
 		HeapState* state = atomicLoad(&s_heapState);

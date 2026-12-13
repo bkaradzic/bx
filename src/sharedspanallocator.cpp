@@ -544,7 +544,8 @@ namespace bx
 #if BX_CONFIG_MEMORY_TRACKING
 		if (_classIdx < kFirstLargeClass)
 		{
-			first = alignUp( (bytes/blockSize)*sizeof(uint32_t), size_t(blockSize) );
+			const size_t slots = (bytes/blockSize)*sizeof(uint32_t);
+			first = (slots + blockSize - 1)/blockSize*blockSize;
 			memSet(data, 0, first);
 		}
 #endif // BX_CONFIG_MEMORY_TRACKING

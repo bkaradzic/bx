@@ -7,6 +7,7 @@
 #include <bx/cpu.h>
 #include <bx/math.h>
 #include <bx/os.h>
+#include <bx/string.h>
 #include <bx/timer.h>
 
 #include "spanallocator.h"
@@ -145,6 +146,8 @@ namespace bx
 
 		BX_THREAD_LOCAL TlsHeapCache t_tlsHeapCache = { 0, NULL };
 #endif // BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX
+
+		BX_THREAD_LOCAL bool t_heapCheckReport = false;
 
 	} // namespace
 
@@ -793,7 +796,8 @@ namespace bx
 #if BX_CONFIG_MEMORY_TRACKING
 		if (_classIdx < kFirstLargeClass)
 		{
-			first = alignUp( (bytes/blockSize)*sizeof(uint32_t), size_t(blockSize) );
+			const size_t slots = (bytes/blockSize)*sizeof(uint32_t);
+			first = (slots + blockSize - 1)/blockSize*blockSize;
 			memSet(data, 0, first);
 		}
 #endif // BX_CONFIG_MEMORY_TRACKING
@@ -870,13 +874,34 @@ namespace bx
 
 		if (NULL != node) [[likely]]
 		{
+			if constexpr (kHeapCheck)
+			{
+				checkNode(node, "alloc");
+			}
+
 			FreeNode* next = node->next;
 			_heap->classFree[_classIdx] = next;
 			prefetch(next);
+
+			if constexpr (kHeapCheck)
+			{
+				checkMark(node);
+			}
+
 			return node;
 		}
 
-		return allocClassSlow(_heap, _classIdx);
+		void* ptr = allocClassSlow(_heap, _classIdx);
+
+		if constexpr (kHeapCheck)
+		{
+			if (NULL != ptr)
+			{
+				checkMark(ptr);
+			}
+		}
+
+		return ptr;
 	}
 
 	void* ThreadSpanAllocatorBase::takeFromPage(Heap* _heap, uint32_t _classIdx, Page* _page)
@@ -885,6 +910,11 @@ namespace bx
 
 		if (NULL != node)
 		{
+			if constexpr (kHeapCheck)
+			{
+				checkNode(node, "page");
+			}
+
 			_heap->classFree[_classIdx] = node->next;
 			_page->freeList = NULL;
 			_page->used    += _page->numFree;
@@ -902,6 +932,12 @@ namespace bx
 	inline void* ThreadSpanAllocatorBase::takeRemote(Heap* _heap, uint32_t _classIdx, Page* _page)
 	{
 		FreeNode* node = (FreeNode*)atomicExchange<uintptr_t>(&_page->remoteFree, 0);
+
+		if constexpr (kHeapCheck)
+		{
+			checkNode(node, "remote");
+		}
+
 		_heap->classFree[_classIdx]   = node->next;
 		_heap->classRemote[_classIdx] = _page->nextInClass;
 
@@ -978,6 +1014,11 @@ namespace bx
 
 				if (NULL != node)
 				{
+					if constexpr (kHeapCheck)
+					{
+						checkNode(node, "large");
+					}
+
 					_heap->classFree[ii] = node->next;
 					resizeLargePage(_heap, toPage(node), _classIdx);
 					return node;
@@ -1120,6 +1161,11 @@ namespace bx
 		{
 			for (FreeNode* node = _heap->classFree[ii]; NULL != node;)
 			{
+				if constexpr (kHeapCheck)
+				{
+					checkNode(node, "flush");
+				}
+
 				FreeNode* next = node->next;
 				freeOwned(_heap, toPage(node), node);
 				node = next;
@@ -1174,6 +1220,19 @@ namespace bx
 
 	void ThreadSpanAllocatorBase::freeOwned(Heap* _heap, Page* _page, void* _ptr)
 	{
+		if constexpr (kHeapCheck)
+		{
+			if (0 == _page->used
+			&&  assertFunction(Location::current(), 0
+					, "Heap check (owned): block %p of %u bytes freed to a page none of whose blocks are in use: a block of it was freed twice."
+					, _ptr
+					, _page->blockSize
+					) )
+			{
+				debugBreak();
+			}
+		}
+
 		FreeNode* node  = (FreeNode*)_ptr;
 		FreeNode* prev  = _page->freeList;
 		node->next      = prev;
@@ -1208,6 +1267,11 @@ namespace bx
 
 			for (FreeNode* node = _heap->classFree[ii]; NULL != node;)
 			{
+				if constexpr (kHeapCheck)
+				{
+					checkNode(node, "flush");
+				}
+
 				FreeNode* next = node->next;
 				freeOwned(_heap, toPage(node), node);
 				node = next;
@@ -1254,6 +1318,11 @@ namespace bx
 				{
 					for (FreeNode* node = (FreeNode*)(atomicExchange<uintptr_t>(&page->remoteFree, _tag) & ~kRemoteAbandoned); NULL != node;)
 					{
+						if constexpr (kHeapCheck)
+						{
+							checkNode(node, "drain");
+						}
+
 						FreeNode* nextNode = node->next;
 						freeOwned(_heap, page, node);
 						node = nextNode;
@@ -1267,6 +1336,11 @@ namespace bx
 
 	void ThreadSpanAllocatorBase::freeSpanBlock(void* _ptr)
 	{
+		if constexpr (kHeapCheck)
+		{
+			checkFill(_ptr);
+		}
+
 		Segment*       segment  = toSegment(_ptr);
 		Heap*          heap     = segment->owner;
 		const uint32_t slice    = uint32_t( (uintptr_t(_ptr) - uintptr_t(segment) )>>kSliceShift);
@@ -1350,6 +1424,145 @@ namespace bx
 	void ThreadSpanAllocatorBase::unlockHeap(Heap* _heap)
 	{
 		atomicStore<uint32_t>(&_heap->lock, 0);
+	}
+
+	void ThreadSpanAllocatorBase::checkMark(void* _ptr)
+	{
+		if (toPage(_ptr)->blockSize > sizeof(FreeNode) )
+		{
+			( (uint8_t*)_ptr)[sizeof(FreeNode)] = uint8_t(~kFreeFill);
+		}
+	}
+
+	void ThreadSpanAllocatorBase::checkFill(void* _ptr)
+	{
+		const Page*    page  = toPage(_ptr);
+		const uint8_t* bytes = (const uint8_t*)_ptr;
+		const uint32_t size  = page->blockSize;
+
+		uint32_t ii = sizeof(FreeNode);
+
+		for (; ii < size && kFreeFill == bytes[ii]; ++ii)
+		{
+		}
+
+		if (ii == size
+		&&  size > sizeof(FreeNode)
+		&&  assertFunction(Location::current(), 0
+				, "Heap check (free): block %p of %u bytes freed twice? It's still as it was left when it was freed."
+				, _ptr
+				, size
+				) )
+		{
+			debugBreak();
+		}
+
+		memSet( (uint8_t*)_ptr + sizeof(FreeNode), kFreeFill, size - sizeof(FreeNode) );
+	}
+
+	void ThreadSpanAllocatorBase::checkNode(FreeNode* _node, const char* _where)
+	{
+		if (t_heapCheckReport)
+		{
+			return;
+		}
+
+		const Page*    page      = toPage(_node);
+		const uint32_t blockSize = page->blockSize;
+		const uint8_t* bytes     = (const uint8_t*)_node;
+
+		uint32_t written = UINT32_MAX;
+
+		for (uint32_t ii = sizeof(FreeNode); ii < blockSize; ++ii)
+		{
+			if (kFreeFill != bytes[ii])
+			{
+				written = ii;
+				break;
+			}
+		}
+
+		const FreeNode* next = _node->next;
+		char why[160] = "";
+
+		if (!isSpanBlock(_node) )
+		{
+			strCopy(why, sizeof(why), " (the block's own segment isn't the allocator's anymore: it was let go of with this still in a free list)");
+		}
+		else if (NULL != next)
+		{
+			const Segment* nextSegment = toSegment(next);
+			const uint32_t slice       = uint32_t( (uintptr_t(next) - uintptr_t(nextSegment) )>>kSliceShift);
+
+			if (!isSpanBlock(next) )
+			{
+				strCopy(why, sizeof(why), " (next isn't in a segment of the allocator's)");
+			}
+			else if (nextSegment->slicePage[slice] >= kNumSlices)
+			{
+				bx::snprintf(why, sizeof(why), " (next is in slice %u of its segment, in no page: it was let go of)", slice);
+			}
+			else
+			{
+				const Page* nextPage = &nextSegment->pages[nextSegment->slicePage[slice] ];
+				const size_t offset  = uintptr_t(next) - uintptr_t(pageData(nextPage) );
+
+				if (nextPage->blockSize != blockSize)
+				{
+					bx::snprintf(why, sizeof(why), " (next is in a page of %u byte blocks)", nextPage->blockSize);
+				}
+				else if (0 != offset % blockSize)
+				{
+					bx::snprintf(why, sizeof(why), " (next is %zu bytes into its page, not at a block)", offset);
+				}
+			}
+		}
+
+		if (UINT32_MAX == written
+		&&  '\0' == why[0])
+		{
+			return;
+		}
+
+		char dump[512];
+		int32_t len = 0;
+		const uint32_t at = UINT32_MAX == written ? 0 : alignDown(written, 16u);
+
+		const uint32_t bases[] = { 0, at };
+
+		for (uint32_t jj = 0, num = 0 == at ? 1 : 2; jj < num; ++jj)
+		{
+			const uint32_t base = bases[jj];
+			len += bx::snprintf(&dump[len], int32_t(sizeof(dump) ) - len, "\n  +%-6u", base);
+
+			for (uint32_t ii = base, end = min(base + 48, blockSize); ii < end && len < int32_t(sizeof(dump) - 4); ++ii)
+			{
+				len += bx::snprintf(&dump[len], int32_t(sizeof(dump) ) - len, " %02x", bytes[ii]);
+			}
+		}
+
+		_node->next = NULL;
+		t_heapCheckReport = true;
+
+		const bool stop = assertFunction(Location::current(), 0
+			, "Heap check (%s): free block %p of %u bytes (page: %u used, %u free), next %p%s, %s:%s"
+			, _where
+			, _node
+			, blockSize
+			, page->used
+			, page->numFree
+			, next
+			, why
+			, UINT32_MAX == written ? "not written after free" : "written after free"
+			, dump
+			);
+
+		t_heapCheckReport = false;
+
+		if (stop)
+		{
+			debugBreak();
+		}
 	}
 
 	bool ThreadSpanAllocatorBase::hasLiveSlices(const Heap* _heap)
