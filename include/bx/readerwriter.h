@@ -50,7 +50,7 @@ namespace bx
 		///
 		virtual ~WriterI() = 0;
 
-		///
+		/// Write data. Writing 0 bytes flushes a writer that buffers.
 		virtual int32_t write(const void* _data, int32_t _size, Error* _err) = 0;
 	};
 
@@ -315,8 +315,11 @@ namespace bx
 	template<typename Ty>
 	int32_t readHE(ReaderI* _reader, Ty& _value, bool _fromLittleEndian, Error* _err);
 
-	/// Write data.
+	/// Write data. Writing 0 bytes flushes a writer that buffers.
 	int32_t write(WriterI* _writer, const void* _data, int32_t _size, Error* _err);
+
+	/// Flush writer, same as writing 0 bytes.
+	void flush(WriterI* _writer, Error* _err);
 
 	/// Write C string.
 	int32_t write(WriterI* _writer, const char* _str, Error* _err);

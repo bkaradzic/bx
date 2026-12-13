@@ -255,6 +255,16 @@ namespace bx
 			BX_ASSERT(NULL != m_file, "Reader/Writer file is not open.");
 			BX_ASSERT(NULL != _err, "Reader/Writer interface calling functions must handle errors.");
 
+			if (0 == _size)
+			{
+				if (0 != fflush(m_file) )
+				{
+					BX_ERROR_SET(_err, kErrorReaderWriterWrite, "FileWriter: flush failed.");
+				}
+
+				return 0;
+			}
+
 			int32_t size = (int32_t)fwrite(_data, 1, _size, m_file);
 			if (size != _size)
 			{

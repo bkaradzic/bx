@@ -125,3 +125,33 @@ TEST_CASE("File paths are UTF-8", "[file][filepath][utf8]")
 	REQUIRE(bx::removeAll(dir, bx::ErrorAssert{}) );
 	REQUIRE(!bx::stat(fi, dir) );
 }
+
+TEST_CASE("FileWriter flush", "[file]")
+{
+	if constexpr (BX_ENABLED(BX_PLATFORM_EMSCRIPTEN) )
+	{
+		SKIP("Not supported by wasm.");
+	}
+
+	bx::FilePath file(bx::Dir::Temp);
+	file.join("bx.test-flush.txt");
+
+	bx::FileWriter writer;
+	REQUIRE(bx::open(&writer, file, false, bx::ErrorAssert{}) );
+	REQUIRE(5 == bx::write(&writer, "flush", 5, bx::ErrorAssert{}) );
+	bx::flush(&writer, bx::ErrorAssert{});
+
+	{
+		bx::FileReader reader;
+		REQUIRE(bx::open(&reader, file, bx::ErrorAssert{}) );
+
+		char data[5];
+		bx::Error err;
+		CHECK(5 == bx::read(&reader, data, 5, &err) );
+		CHECK(0 == bx::memCmp(data, "flush", 5) );
+		bx::close(&reader);
+	}
+
+	bx::close(&writer);
+	REQUIRE(bx::remove(file, bx::ErrorAssert{}) );
+}
