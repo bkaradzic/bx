@@ -4,48 +4,11 @@
  */
 
 #include "test.h"
+#include "counting-allocator.h"
 #include <bx/settings.h>
 #include <bx/commandline.h>
 #include <bx/file.h>
 #include <bx/mpscqueue.h>
-
-namespace
-{
-	class CountingAllocator : public bx::AllocatorI
-	{
-	public:
-		CountingAllocator()
-			: m_live(0)
-		{
-		}
-
-		virtual ~CountingAllocator()
-		{
-		}
-
-		virtual void* realloc(void* _ptr, size_t _size, size_t _align, const char* _filePath, uint32_t _line) override
-		{
-			if (NULL == _ptr
-			&&  0    != _size)
-			{
-				++m_live;
-			}
-			else if (NULL != _ptr
-				 &&  0    == _size)
-			{
-				--m_live;
-			}
-
-			return m_allocator.realloc(_ptr, _size, _align, _filePath, _line);
-		}
-
-		int32_t m_live;
-
-	private:
-		bx::DefaultAllocator m_allocator;
-	};
-
-} // namespace
 
 TEST_CASE("Settings", "")
 {
@@ -201,7 +164,8 @@ TEST_CASE("Settings roundtrip", "")
 
 TEST_CASE("Settings AllocatorI allocations balanced", "")
 {
-	CountingAllocator allocator;
+	CountingAllocator counting;
+	bx::IntrusiveBlkAllocatorT<CountingAllocator> allocator(counting);
 
 	{
 		const bx::StringView ini(
@@ -215,7 +179,7 @@ TEST_CASE("Settings AllocatorI allocations balanced", "")
 
 		bx::Settings settings(&allocator, ini.getPtr(), ini.getLength() );
 
-		REQUIRE(0 < allocator.m_live);
+		REQUIRE(0 < counting.getNumLive() );
 
 		settings.set("c/four", "4");
 		settings.set("a/one", "overwritten");
@@ -228,24 +192,25 @@ TEST_CASE("Settings AllocatorI allocations balanced", "")
 		settings.set("d/five", "5");
 	}
 
-	REQUIRE(0 == allocator.m_live);
+	REQUIRE(0 == counting.getNumLive() );
 }
 
 TEST_CASE("AllocatorI constructors allocate from it", "")
 {
-	CountingAllocator allocator;
+	CountingAllocator counting;
+	bx::IntrusiveBlkAllocatorT<CountingAllocator> allocator(counting);
 
 	{
 		bx::MemoryBlock mb(&allocator);
 		bx::MemoryWriter writer(&mb);
 		bx::write(&writer, "AllocatorI", bx::ErrorAssert{});
-		REQUIRE(0 < allocator.m_live);
+		REQUIRE(0 < counting.getNumLive() );
 
 		bx::SpScUnboundedQueue spsc(&allocator);
 		spsc.push(&allocator);
 		REQUIRE(&allocator == spsc.pop() );
 
-		bx::MpScUnboundedQueueT<CountingAllocator> mpsc(&allocator);
+		bx::MpScUnboundedQueueT<void> mpsc(&allocator);
 		mpsc.push(&allocator);
 		REQUIRE(&allocator == mpsc.pop() );
 
@@ -259,5 +224,5 @@ TEST_CASE("AllocatorI constructors allocate from it", "")
 		second.set("b/two", "2");
 	}
 
-	REQUIRE(0 == allocator.m_live);
+	REQUIRE(0 == counting.getNumLive() );
 }

@@ -22,7 +22,7 @@ namespace bx
 			);
 
 	public:
-		/// Constructs empty queue.
+		/// Constructs empty queue without allocating.
 		///
 		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
 		///
@@ -53,10 +53,13 @@ namespace bx
 			Node* m_next;
 		};
 
+		void deleteNode(Node* _node);
+
 		AllocatorHandle m_allocatorHandle;
-		Node* m_first;
-		Node* m_divider;
-		Node* m_last;
+		Node            m_stub;
+		Node*           m_first;
+		Node*           m_divider;
+		Node*           m_last;
 	};
 
 	///

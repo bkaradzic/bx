@@ -15,9 +15,10 @@ namespace bx
 	//
 	inline SpScUnboundedQueue::SpScUnboundedQueue(AllocatorHandle _allocator)
 		: m_allocatorHandle(_allocator)
-		, m_first(BX_NEW_PTR(getAllocator(_allocator), Node)(NULL) )
-		, m_divider(m_first)
-		, m_last(m_first)
+		, m_stub(NULL)
+		, m_first(&m_stub)
+		, m_divider(&m_stub)
+		, m_last(&m_stub)
 	{
 	}
 
@@ -32,7 +33,7 @@ namespace bx
 		{
 			Node* node = m_first;
 			m_first = node->m_next;
-			deletePtr(node);
+			deleteNode(node);
 		}
 
 		internal::pointerAllocatorRelease(m_allocatorHandle);
@@ -46,7 +47,15 @@ namespace bx
 		{
 			Node* node = m_first;
 			m_first = m_first->m_next;
-			deletePtr(node);
+			deleteNode(node);
+		}
+	}
+
+	inline void SpScUnboundedQueue::deleteNode(Node* _node)
+	{
+		if (&m_stub != _node)
+		{
+			deletePtr(_node);
 		}
 	}
 

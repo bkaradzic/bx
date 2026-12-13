@@ -1531,6 +1531,8 @@ namespace bx
 		}
 
 		char* out = _out + total;
+		int32_t suffixLen = 0;
+
 		if (_unit.isEmpty()
 		&&  ' ' == _prefix)
 		{
@@ -1538,7 +1540,11 @@ namespace bx
 		}
 		else
 		{
-			snprintf(out, _count - total, " %c%S", _prefix, &_unit);
+			const int32_t written = ' ' == _prefix
+				? snprintf(out, _count - total, " %S", &_unit)
+				: snprintf(out, _count - total, " %c%S", _prefix, &_unit)
+				;
+			suffixLen = max(0, min(written, int32_t(_count - total) - 1) );
 		}
 
 		if (0 != fracPartLen)
@@ -1560,7 +1566,7 @@ namespace bx
 			}
 		}
 
-		return total;
+		return total + suffixLen;
 	}
 
 	int32_t formatHumanNumber(char* _out, uint32_t _count, double _value, uint8_t _numFrac, double _unitStep, const StringView& _unit, const StringView& _prefix, uint8_t _basePrefix)
@@ -1573,7 +1579,7 @@ namespace bx
 		if (0.0 != _value)
 		{
 			while (value >= _unitStep
-				&& idx < numPrefixes)
+				&& idx + 1 < numPrefixes)
 			{
 				value *= invUnitStep;
 				++idx;
@@ -1587,7 +1593,9 @@ namespace bx
 			}
 		}
 
-		return formatHumanNumber(_out, _count, value, _numFrac, 0 == idx ? "" : _unit, _prefix.getPtr()[idx]);
+		const bool prefixIsUnit = 0 == idx && 0 == _basePrefix;
+
+		return formatHumanNumber(_out, _count, value, _numFrac, prefixIsUnit ? "" : _unit, _prefix.getPtr()[idx]);
 	}
 
 	int32_t prettify(char* _out, int32_t _count, uint64_t _value, Units::Enum _units)
