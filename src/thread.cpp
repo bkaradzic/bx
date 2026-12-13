@@ -74,7 +74,7 @@ namespace bx
 	Thread::Thread()
 		: m_fn(NULL)
 		, m_userData(NULL)
-		, m_queue(getDefaultAllocatorBlk()->getHandle() )
+		, m_queue(AllocatorHandle{ kAllocatorHandleDefault })
 		, m_stackSize(0)
 		, m_exitCode(kExitSuccess)
 		, m_running(false)

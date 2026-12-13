@@ -10,6 +10,7 @@
 #include <bx/handlealloc.h>
 #include <bx/rng.h>
 #include <bx/sort.h>
+#include <bx/timer.h>
 #include <string>
 
 TEST_CASE("prettify", "[string]")
@@ -20,6 +21,43 @@ TEST_CASE("prettify", "[string]")
 
 	prettify(tmp, BX_COUNTOF(tmp), 4096, bx::Units::KibiByte);
 	REQUIRE(0 == bx::strCmp(tmp, "4 KiB") );
+}
+
+TEST_CASE("toHuman", "[string]")
+{
+	// Length includes the unit.
+	REQUIRE(bx::StringView("20 B")   == bx::StringView(bx::toHuman(20,      bx::Units::KiloByte, 1) ) );
+	REQUIRE(bx::StringView("3 kB")   == bx::StringView(bx::toHuman(3000,    bx::Units::KiloByte, 1) ) );
+	REQUIRE(bx::StringView("1.2 MB") == bx::StringView(bx::toHuman(1234567, bx::Units::KiloByte, 1) ) );
+	REQUIRE(bx::StringView("4 KiB")  == bx::StringView(bx::toHuman(4096,    bx::Units::KibiByte, 1) ) );
+	REQUIRE(bx::StringView("1,389")  == bx::StringView(bx::toHuman(1389) ) );
+
+	// Unit cut short: length is what's in the buffer.
+	char tmp[5];
+	const int32_t len = bx::formatHumanNumber(tmp, BX_COUNTOF(tmp), 1.2, 1, "B", 'M');
+	REQUIRE(len == bx::strLen(tmp) );
+	REQUIRE(0 == bx::strCmp(tmp, "1.2 ") );
+
+	REQUIRE(bx::StringView("999")   == bx::StringView(bx::toHuman(999,     bx::Units::Kilo, 1) ) );
+	REQUIRE(bx::StringView("1.2 M") == bx::StringView(bx::toHuman(1234567, bx::Units::Kilo, 1) ) );
+
+	const int64_t freq = bx::getHPFrequency();
+	REQUIRE(bx::StringView("1.5 s") == bx::StringView(bx::toHuman(bx::Ticks(freq*3/2), 1) ) );
+
+	char out[32];
+	const auto seconds = [&](double _value)
+	{
+		return bx::StringView(out, bx::formatHumanNumber(out, BX_COUNTOF(out), _value, 1, 1000.0, "s", "pnum ", 4) );
+	};
+
+	REQUIRE(bx::StringView("1.5 s")   == seconds(1.5) );
+	REQUIRE(bx::StringView("2 ms")    == seconds(0.002) );
+	REQUIRE(bx::StringView("2.5 ps")  == seconds(2.5e-12) );
+	REQUIRE(bx::StringView("2,000 s") == seconds(2000.0) );
+
+	// Past the last prefix the number grows.
+	const int32_t yottaLen = bx::formatHumanNumber(out, BX_COUNTOF(out), 2.0e27, 0, 1000.0, "B", "BkMGTPEZY");
+	REQUIRE(bx::StringView("2,000 YB") == bx::StringView(out, yottaLen) );
 }
 
 TEST_CASE("chars", "[string]")

@@ -4,6 +4,7 @@
  */
 
 #include "test.h"
+#include "counting-allocator.h"
 #include <bx/spscqueue.h>
 #include <bx/mpscqueue.h>
 
@@ -26,9 +27,55 @@ TEST_CASE("SpSc", "")
 	REQUIRE(0xdeadbeef == ptrToBits(queue.pop() ) );
 }
 
+TEST_CASE("SpSc order", "")
+{
+	bx::SpScUnboundedQueue queue(bx::getDefaultAllocatorBlk()->getHandle() );
+	REQUIRE(0 == ptrToBits(queue.peek() ) );
+	REQUIRE(0 == ptrToBits(queue.pop() ) );
+
+	for (uintptr_t round = 0; round < 3; ++round)
+	{
+		for (uintptr_t ii = 1; ii <= 100; ++ii)
+		{
+			queue.push(bitsToPtr(round * 1000 + ii) );
+		}
+
+		for (uintptr_t ii = 1; ii <= 100; ++ii)
+		{
+			REQUIRE(round * 1000 + ii == ptrToBits(queue.peek() ) );
+			REQUIRE(round * 1000 + ii == ptrToBits(queue.pop() ) );
+		}
+
+		REQUIRE(0 == ptrToBits(queue.pop() ) );
+	}
+}
+
 TEST_CASE("MpSc", "")
 {
 	bx::MpScUnboundedQueueT<void> queue(bx::getDefaultAllocatorBlk()->getHandle() );
 	queue.push(bitsToPtr(0xdeadbeef) );
 	REQUIRE(0xdeadbeef == ptrToBits(queue.pop() ) );
+}
+
+TEST_CASE("Queue allocates nothing until push", "")
+{
+	CountingAllocator allocator;
+
+	{
+		bx::SpScUnboundedQueue spsc(allocator.getHandle() );
+		bx::MpScUnboundedQueueT<void> mpsc(allocator.getHandle() );
+		REQUIRE(0 == allocator.getNumLive() );
+
+		for (uintptr_t ii = 1; ii <= 3; ++ii)
+		{
+			spsc.push(bitsToPtr(ii) );
+			mpsc.push(bitsToPtr(ii) );
+		}
+
+		REQUIRE(0 < allocator.getNumLive() );
+		REQUIRE(1 == ptrToBits(spsc.pop() ) );
+		REQUIRE(1 == ptrToBits(mpsc.pop() ) );
+	}
+
+	REQUIRE(0 == allocator.getNumLive() );
 }
