@@ -57,6 +57,21 @@ TEST_CASE("MpSc", "")
 	REQUIRE(0xdeadbeef == ptrToBits(queue.pop() ) );
 }
 
+TEST_CASE("Queue destroyed before default allocator exists", "")
+{
+	bx::AllocatorBlkI* allocator = bx::getDefaultAllocatorBlk();
+	bx::setDefaultAllocatorBlk(NULL);
+
+	{
+		bx::SpScUnboundedQueue spsc(bx::AllocatorHandle{ bx::kAllocatorHandleDefault });
+		bx::MpScUnboundedQueueT<void> mpsc(bx::AllocatorHandle{ bx::kAllocatorHandleDefault });
+	}
+
+	const bool created = NULL != bx::internal::s_allocators[bx::kAllocatorHandleDefault];
+	bx::setDefaultAllocatorBlk(allocator);
+	REQUIRE(!created);
+}
+
 TEST_CASE("Queue allocates nothing until push", "")
 {
 	CountingAllocator allocator;
