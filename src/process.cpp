@@ -18,6 +18,8 @@
 #	include <unistd.h>
 
 extern char** environ;
+
+#	define BX_PROCESS_FORK_ANDROID (BX_PLATFORM_ANDROID && BX_PLATFORM_ANDROID < 34)
 #elif BX_PROCESS_WINDOWS
 #	include <bx/array.h>
 #	include <bx/mutex.h>
@@ -190,6 +192,128 @@ namespace bx
 			}
 		}
 
+#	if BX_PROCESS_FORK_ANDROID
+		[[noreturn]] void processChildFail(int _errorFd)
+		{
+			const int error = errno;
+			const ssize_t written = ::write(_errorFd, &error, sizeof(error) );
+			BX_UNUSED(written);
+			::_exit(127);
+		}
+
+		void processChildDup(int _errorFd, int _fd, int _target)
+		{
+			if (0 > ::dup2(_fd, _target) )
+			{
+				processChildFail(_errorFd);
+			}
+		}
+
+		void processChildNull(int _errorFd, int _target, int _mode)
+		{
+			const int fd = ::open("/dev/null", _mode);
+
+			if (0 > fd)
+			{
+				processChildFail(_errorFd);
+			}
+
+			if (fd != _target)
+			{
+				processChildDup(_errorFd, fd, _target);
+				::close(fd);
+			}
+		}
+
+		int processFork(pid_t& _outPid, const char* const* _argv, uint32_t _flags, const StringView& _dir, int _stdin, int _stdout)
+		{
+			char dir[kMaxFilePath];
+			strCopy(dir, sizeof(dir), _dir);
+
+			int errorFds[2];
+
+			if (0 != ::pipe(errorFds) )
+			{
+				return errno;
+			}
+
+			::fcntl(errorFds[0], F_SETFD, FD_CLOEXEC);
+			::fcntl(errorFds[1], F_SETFD, FD_CLOEXEC);
+
+			const pid_t pid = ::fork();
+
+			if (0 == pid)
+			{
+				if ('\0' != dir[0]
+				&&  0 != ::chdir(dir) )
+				{
+					processChildFail(errorFds[1]);
+				}
+
+				if (0 != (_flags & ProcessFlags::StdinPipe) )
+				{
+					processChildDup(errorFds[1], _stdin, STDIN_FILENO);
+				}
+				else if (0 != (_flags & ProcessFlags::StdinNull) )
+				{
+					processChildNull(errorFds[1], STDIN_FILENO, O_RDONLY);
+				}
+
+				if (0 != (_flags & ProcessFlags::StdoutPipe) )
+				{
+					processChildDup(errorFds[1], _stdout, STDOUT_FILENO);
+				}
+				else if (0 != (_flags & ProcessFlags::StdoutNull) )
+				{
+					processChildNull(errorFds[1], STDOUT_FILENO, O_WRONLY);
+				}
+
+				if (0 != (_flags & ProcessFlags::StderrStdout) )
+				{
+					processChildDup(errorFds[1], STDOUT_FILENO, STDERR_FILENO);
+				}
+				else if (0 != (_flags & ProcessFlags::StderrNull) )
+				{
+					processChildNull(errorFds[1], STDERR_FILENO, O_WRONLY);
+				}
+
+				if (0 != (_flags & ProcessFlags::NewSession) )
+				{
+					::setsid();
+				}
+
+				::execvp(_argv[0], const_cast<char* const*>(_argv) );
+				processChildFail(errorFds[1]);
+			}
+
+			int result = 0 > pid ? errno : 0;
+			::close(errorFds[1]);
+
+			if (0 < pid)
+			{
+				int error = 0;
+				ssize_t got = 0;
+
+				do
+				{
+					got = ::read(errorFds[0], &error, sizeof(error) );
+				}
+				while (0 > got && EINTR == errno);
+
+				if (ssize_t(sizeof(error) ) == got)
+				{
+					waitFor(uint32_t(pid), true);
+					result = error;
+				}
+			}
+
+			::close(errorFds[0]);
+
+			_outPid = pid;
+			return result;
+		}
+#	endif // BX_PROCESS_FORK_ANDROID
+
 	} // namespace
 
 	Process::~Process()
@@ -279,6 +403,11 @@ namespace bx
 #	endif // defined(F_SETNOSIGPIPE)
 		}
 
+		pid_t pid = 0;
+
+#	if BX_PROCESS_FORK_ANDROID
+		const int result = processFork(pid, _argv, _flags, _dir, inFds[0], fds[1]);
+#	else
 		posix_spawn_file_actions_t actions;
 		posix_spawn_file_actions_init(&actions);
 
@@ -348,11 +477,11 @@ namespace bx
 		}
 #	endif // defined(POSIX_SPAWN_SETSID)
 
-		pid_t pid = 0;
 		const int result = ::posix_spawnp(&pid, _argv[0], &actions, &attr, const_cast<char* const*>(_argv), environ);
 
 		posix_spawnattr_destroy(&attr);
 		posix_spawn_file_actions_destroy(&actions);
+#	endif // BX_PROCESS_FORK_ANDROID
 
 		if (0 <= fds[1])
 		{
@@ -461,8 +590,13 @@ namespace bx
 		if (broken
 		&&  !wasPending)
 		{
-			const timespec now = { 0, 0 };
-			sigtimedwait(&pipeSet, NULL, &now);
+			sigpending(&pending);
+
+			if (1 == sigismember(&pending, SIGPIPE) )
+			{
+				int received = 0;
+				sigwait(&pipeSet, &received);
+			}
 		}
 
 		pthread_sigmask(SIG_SETMASK, &oldSet, NULL);
