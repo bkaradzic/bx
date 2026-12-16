@@ -2020,3 +2020,30 @@ TEST_CASE("mulHi64", "[math]")
 		REQUIRE(bx::mulHi64Ref(aa, bb) == bx::mulHi64(aa, bb) );
 	}
 }
+
+TEST_CASE("toLinear, toGamma", "[math]")
+{
+	STATIC_REQUIRE(0.0f == bx::toLinear(0.0f) );
+	STATIC_REQUIRE(0.0f == bx::toGamma(0.0f) );
+
+	REQUIRE(bx::isEqual(bx::toLinear(1.0f), 1.0f, 1e-6f) );
+	REQUIRE(bx::isEqual(bx::toGamma(1.0f), 1.0f, 1e-6f) );
+	REQUIRE(bx::isEqual(bx::toLinear(0.5f), 0.21404114f, 1e-6f) );
+	REQUIRE(bx::isEqual(bx::toGamma(0.21404114f), 0.5f, 1e-6f) );
+
+	for (uint32_t ii = 0; ii < 256; ++ii)
+	{
+		const float gamma = float(ii)/255.0f;
+		REQUIRE(bx::isEqual(bx::toGamma(bx::toLinear(gamma) ), gamma, 1e-5f) );
+	}
+
+	// Negative values are on the linear segment.
+	REQUIRE(bx::isEqual(bx::toLinear(-0.1f), -0.1f/12.92f, 1e-6f) );
+	REQUIRE(bx::isEqual(bx::toLinear(-1.0f), -1.0f/12.92f, 1e-6f) );
+	REQUIRE(bx::isEqual(bx::toGamma(-0.1f), -0.1f*12.92f, 1e-6f) );
+
+	REQUIRE( bx::kFloatInfinity == bx::toLinear( bx::kFloatInfinity) );
+	REQUIRE( bx::kFloatInfinity == bx::toGamma( bx::kFloatInfinity) );
+	REQUIRE(-bx::kFloatInfinity == bx::toLinear(-bx::kFloatInfinity) );
+	REQUIRE(-bx::kFloatInfinity == bx::toGamma(-bx::kFloatInfinity) );
+}

@@ -36,6 +36,16 @@ TEST_CASE("gcd", "[bx]")
 	REQUIRE(9 == bx::gcd(18u, 81u) );
 }
 
+TEST_CASE("select", "[bx]")
+{
+	STATIC_REQUIRE(1 == bx::select(true,  1, 2) );
+	STATIC_REQUIRE(2 == bx::select(false, 1, 2) );
+
+	REQUIRE(1.0f == bx::select(true,  1.0f, bx::kFloatInfinity) );
+	REQUIRE(1.0f == bx::select(false, bx::kFloatInfinity, 1.0f) );
+	REQUIRE(uint8_t(255) == bx::select(false, uint8_t(1), 255) );
+}
+
 TEST_CASE("isInRange", "[bx]")
 {
 	REQUIRE( bx::isInRange(5, 0, 10) );

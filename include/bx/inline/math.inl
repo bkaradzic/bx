@@ -2973,7 +2973,7 @@ BX_FP_PRECISE_END()
 	{
 		const float lo     = _a / 12.92f;
 		const float hi     = pow( (_a + 0.055f) / 1.055f, 2.4f);
-		const float result = lerp(hi, lo, _a <= 0.04045f);
+		const float result = select(_a <= 0.04045f, lo, hi);
 		return result;
 	}
 
@@ -2981,7 +2981,7 @@ BX_FP_PRECISE_END()
 	{
 		const float lo     = _a * 12.92f;
 		const float hi     = pow(abs(_a), 1.0f/2.4f) * 1.055f - 0.055f;
-		const float result = lerp(hi, lo, _a <= 0.0031308f);
+		const float result = select(_a <= 0.0031308f, lo, hi);
 		return result;
 	}
 

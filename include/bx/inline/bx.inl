@@ -226,6 +226,12 @@ namespace bx
 	}
 
 	template<typename Ty>
+	inline constexpr Ty select(bool _test, const Ty& _a, const TypeIdentityType<Ty>& _b)
+	{
+		return _test ? _a : _b;
+	}
+
+	template<typename Ty>
 	inline constexpr bool isInRange(const Ty& _a, const TypeIdentityType<Ty>& _min, const TypeIdentityType<Ty>& _max)
 	{
 		return _min <= _a && _a <= _max;
