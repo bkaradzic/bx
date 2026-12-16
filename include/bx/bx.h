@@ -264,6 +264,10 @@ namespace bx
 	template<typename Ty>
 	constexpr Ty clamp(const Ty& _a, const TypeIdentityType<Ty>& _min, const TypeIdentityType<Ty>& _max);
 
+	/// Returns `_a` if `_test` is true, otherwise `_b`. Both are evaluated.
+	template<typename Ty>
+	constexpr Ty select(bool _test, const Ty& _a, const TypeIdentityType<Ty>& _b);
+
 	/// Returns true if value `_a` is in inclusive range [`_min`, `_max`].
 	template<typename Ty>
 	constexpr bool isInRange(const Ty& _a, const TypeIdentityType<Ty>& _min, const TypeIdentityType<Ty>& _max);
