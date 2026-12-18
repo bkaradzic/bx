@@ -282,6 +282,35 @@ namespace bx
 	}
 
 	template<typename Ty>
+	inline ArrayViewT<Ty> MutableArrayViewT<Ty>::get(uint32_t _idx, uint32_t _count) const
+	{
+		sanitize(this->getCount(), _idx, _count);
+		return ArrayViewT<Ty>(getPtr(_idx), _count);
+	}
+
+	template<typename Ty>
+	inline ArrayViewT<Ty> MutableArrayViewT<Ty>::get(Element _element, uint32_t _count) const
+	{
+		const uint32_t oldCount = this->getCount();
+		_count = min(oldCount, _count);
+
+		const uint32_t idx = _element == kLast ? oldCount - _count : 0;
+		return ArrayViewT<Ty>(getPtr(idx), _count);
+	}
+
+	template<typename Ty>
+	inline Ty& MutableArrayViewT<Ty>::get(Element _element)
+	{
+		return (*this)[_element == kLast ? this->getCount() - 1 : 0];
+	}
+
+	template<typename Ty>
+	inline const Ty& MutableArrayViewT<Ty>::get(Element _element) const
+	{
+		return (*this)[_element == kLast ? this->getCount() - 1 : 0];
+	}
+
+	template<typename Ty>
 	inline Ty& MutableArrayViewT<Ty>::operator[](uint32_t _idx)
 	{
 		BX_ASSERT(_idx < this->getCount(), "Out-of-bounds (_idx: %d, max: %d)!", _idx, this->getCount() );
@@ -426,6 +455,12 @@ namespace bx
 
 		const uint32_t idx = _element == kLast ? oldCount - _count : 0;
 		return ArrayViewT<Ty>(this->getPtr(idx), _count);
+	}
+
+	template<typename Ty>
+	inline const Ty& ArrayViewT<Ty>::get(Element _element) const
+	{
+		return (*this)[_element == kLast ? this->getCount() - 1 : 0];
 	}
 
 	//---
