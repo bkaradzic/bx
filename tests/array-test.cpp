@@ -1026,6 +1026,75 @@ TEST_CASE("ArrayViewT from FixedArrayT subrange", "[container]")
 	}
 }
 
+TEST_CASE("ArrayT get on const array", "[container]")
+{
+	bx::CrtAllocator allocator;
+	bx::ArrayT<int32_t> array(allocator.getHandle() );
+	array.add(bx::ArrayViewT<int32_t>({ 10, 20, 30, 40, 50 }) );
+
+	const bx::ArrayT<int32_t>& constArray = array;
+
+	{
+		bx::ArrayViewT<int32_t> view = constArray.get(1, 3);
+		REQUIRE(3 == view.getCount() );
+		REQUIRE(20 == view[0]);
+		REQUIRE(40 == view[2]);
+	}
+
+	{
+		bx::ArrayViewT<int32_t> view = constArray.get(bx::kFirst, 2);
+		REQUIRE(2 == view.getCount() );
+		REQUIRE(10 == view[0]);
+		REQUIRE(20 == view[1]);
+	}
+
+	{
+		bx::ArrayViewT<int32_t> view = constArray.get(bx::kLast, 2);
+		REQUIRE(2 == view.getCount() );
+		REQUIRE(40 == view[0]);
+		REQUIRE(50 == view[1]);
+	}
+
+	{
+		bx::ArrayViewT<int32_t> view = constArray.get(bx::kLast, 8);
+		REQUIRE(5 == view.getCount() );
+		REQUIRE(10 == view[0]);
+	}
+}
+
+TEST_CASE("ArrayT get first and last element", "[container]")
+{
+	bx::CrtAllocator allocator;
+	bx::ArrayT<int32_t> array(allocator.getHandle() );
+	array.add(bx::ArrayViewT<int32_t>({ 10, 20, 30 }) );
+
+	REQUIRE(10 == array.get(bx::kFirst) );
+	REQUIRE(30 == array.get(bx::kLast) );
+
+	array.get(bx::kFirst) = 1;
+	array.get(bx::kLast)  = 3;
+	REQUIRE(1  == array[0]);
+	REQUIRE(20 == array[1]);
+	REQUIRE(3  == array[2]);
+
+	const bx::ArrayT<int32_t>& constArray = array;
+	REQUIRE(1 == constArray.get(bx::kFirst) );
+	REQUIRE(3 == constArray.get(bx::kLast) );
+
+	const bx::ArrayViewT<int32_t> view = array;
+	REQUIRE(1 == view.get(bx::kFirst) );
+	REQUIRE(3 == view.get(bx::kLast) );
+
+	array.add(7);
+	REQUIRE(7 == array.get(bx::kLast) );
+
+	array.remove(bx::kLast);
+	array.remove(bx::kLast);
+	array.remove(bx::kLast);
+	REQUIRE(1 == array.getCount() );
+	REQUIRE(&array.get(bx::kFirst) == &array.get(bx::kLast) );
+}
+
 TEST_CASE("ArrayT comparison operator", "[container]")
 {
 	bx::CrtAllocator allocator;

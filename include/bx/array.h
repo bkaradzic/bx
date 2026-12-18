@@ -14,6 +14,9 @@
 
 namespace bx
 {
+	template<typename Ty>
+	class ArrayViewT;
+
 	/// Base class for read-only views of a contiguous sequence of elements.
 	///
 	/// @tparam Ty Element type.
@@ -319,6 +322,40 @@ namespace bx
 		///
 		MutableArrayViewT<Ty> get(Element _element, uint32_t _count);
 
+		/// Returns a sub-view of `_count` elements starting at `_idx`.
+		///
+		/// @param[in] _idx   Index of the first element.
+		/// @param[in] _count Number of elements.
+		///
+		/// @returns Sub-view.
+		///
+		ArrayViewT<Ty> get(uint32_t _idx, uint32_t _count) const;
+
+		/// Returns a sub-view of `_count` elements from the first or last position.
+		///
+		/// @param[in] _element `kFirst` or `kLast`.
+		/// @param[in] _count   Number of elements.
+		///
+		/// @returns Sub-view.
+		///
+		ArrayViewT<Ty> get(Element _element, uint32_t _count) const;
+
+		/// Returns a mutable reference to the first or last element. The view must not be empty.
+		///
+		/// @param[in] _element `kFirst` or `kLast`.
+		///
+		/// @returns Reference to the element.
+		///
+		Ty& get(Element _element);
+
+		/// Returns a const reference to the first or last element. The view must not be empty.
+		///
+		/// @param[in] _element `kFirst` or `kLast`.
+		///
+		/// @returns Reference to the element.
+		///
+		const Ty& get(Element _element) const;
+
 		/// Returns a mutable reference to the element at the specified index.
 		///
 		/// @param[in] _idx Element index.
@@ -502,6 +539,14 @@ namespace bx
 		/// @returns Sub-view.
 		///
 		ArrayViewT<Ty> get(Element _element, uint32_t _count) const;
+
+		/// Returns a const reference to the first or last element. The view must not be empty.
+		///
+		/// @param[in] _element `kFirst` or `kLast`.
+		///
+		/// @returns Reference to the element.
+		///
+		const Ty& get(Element _element) const;
 	};
 
 	/// Range-for iterator over owning arrays. Removing the element under the iterator with
