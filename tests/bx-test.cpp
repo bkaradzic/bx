@@ -63,6 +63,20 @@ TEST_CASE("isInRange", "[bx]")
 	STATIC_REQUIRE(bx::isInRange(3, 1, 3) );
 }
 
+TEST_CASE("clamp", "[bx]")
+{
+	STATIC_REQUIRE(0  == bx::clamp(-1, 0, 10) );
+	STATIC_REQUIRE(5  == bx::clamp( 5, 0, 10) );
+	STATIC_REQUIRE(10 == bx::clamp(11, 0, 10) );
+
+	REQUIRE(0.5f == bx::clamp(0.5f, 0.0f, 1.0f) );
+	REQUIRE(1.0f == bx::clamp(bx::kFloatInfinity, 0.0f, 1.0f) );
+
+	STATIC_REQUIRE(0 == bx::clamp(5, 10, 0) );
+	REQUIRE(0.0f == bx::clamp(2.0f, 1.0f, 0.0f) );
+	REQUIRE(0.0f == bx::clamp(bx::bitCast<float>(UINT32_C(0x7fc00000) ), 0.0f, 1.0f) );
+}
+
 TEST_CASE("lcm", "[bx]")
 {
 	REQUIRE(1157 == bx::lcm(13u, 89u) );

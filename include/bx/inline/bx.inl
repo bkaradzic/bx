@@ -222,7 +222,7 @@ namespace bx
 	template<typename Ty>
 	inline constexpr Ty clamp(const Ty& _a, const TypeIdentityType<Ty>& _min, const TypeIdentityType<Ty>& _max)
 	{
-		return max(min(_a, _max), _min);
+		return min(max(_a, _min), _max);
 	}
 
 	template<typename Ty>

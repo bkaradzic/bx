@@ -1588,6 +1588,8 @@ TEST_CASE("simd128_f32_clamp", "[simd]")
 	const simd128_t lo  = simd128_splat<simd128_t>(0.0f);
 	const simd128_t hi  = simd128_splat<simd128_t>(1.0f);
 	check_f32("f32_clamp", simd128_f32_clamp(a, lo, hi), 0.0f, 0.5f, 1.0f, 1.0f);
+
+	check_f32("f32_clamp", simd128_f32_clamp(a, hi, lo), 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 TEST_CASE("simd128_f32_lerp", "[simd]")
