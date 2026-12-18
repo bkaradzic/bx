@@ -399,8 +399,8 @@ namespace bx
 	template<typename Ty>
 	BX_SIMD_INLINE Ty simd_f32_clamp_ni(Ty _a, Ty _min, Ty _max)
 	{
-		const Ty tmp    = simd_f32_min(_a, _max);
-		const Ty result = simd_f32_max(tmp, _min);
+		const Ty tmp    = simd_f32_max(_a, _min);
+		const Ty result = simd_f32_min(tmp, _max);
 		return result;
 	}
 
