@@ -1194,7 +1194,7 @@ namespace bx
 			{
 				idx = *memLocIdx;
 
-				updateLocationTracking(idx, 0, _newSize);
+				updateLocationTrackingLocked(idx, 0, _newSize);
 			}
 			else
 			{
@@ -1210,12 +1210,16 @@ namespace bx
 
 		void updateLocationTracking(uint32_t _locationIdx, size_t _oldSize, size_t _newSize)
 		{
+			bx::MutexScope scope(m_mutex);
+			updateLocationTrackingLocked(_locationIdx, _oldSize, _newSize);
+		}
+
+		void updateLocationTrackingLocked(uint32_t _locationIdx, size_t _oldSize, size_t _newSize)
+		{
 			const ptrdiff_t numBytes = ptrdiff_t(_newSize - _oldSize);
 			const int8_t numBlocks = int8_t( (_newSize > 0) - (_oldSize > 0) );
 
 			BX_ASSERT(0 != _locationIdx, "");
-
-			bx::MutexScope scope(m_mutex);
 
 			MemoryLocation& memLoc = m_memLocation[_locationIdx];
 			touch(memLoc, numBlocks, numBytes);

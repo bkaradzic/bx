@@ -43,7 +43,7 @@ namespace bx
 		float radius;
 	};
 
-	/// Cone defined by apex, base center, and base radius.
+	/// Cone defined by base center, apex, and base radius.
 	///
 	struct Cone
 	{
@@ -106,8 +106,8 @@ namespace bx
 	///
 	struct Hit
 	{
-		Vec3  pos   = InitNone;
-		Plane plane = InitNone;
+		Vec3  pos   = InitNone; //!< Position where ray hits the shape.
+		Plane plane = InitNone; //!< Shape's normal at `pos`, and `dist` is distance along the ray, in lengths of `Ray::dir`.
 	};
 
 	/// 1D interval [min, max].
@@ -131,8 +131,8 @@ namespace bx
 		/// @param _val New center value.
 		void setCenter(float _val);
 
-		/// Expand interval by _val in both directions.
-		/// @param _val Expansion amount.
+		/// Expand interval to include _val.
+		/// @param _val Value to include in the interval.
 		void expand(float _val);
 
 		float min;
@@ -263,10 +263,11 @@ namespace bx
 	/// @param _vertices Pointer to vertex data.
 	/// @param _numVertices Number of vertices.
 	/// @param _stride Byte stride between vertices.
-	/// @param _step Refinement step size.
+	/// @param _step Refinement step size, smaller is closer to the minimum, and slower.
 	void calcMinBoundingSphere(Sphere& _outSphere, const void* _vertices, uint32_t _numVertices, uint32_t _stride, float _step = 0.01f);
 
-	/// Returns 6 (near, far, left, right, top, bottom) planes representing frustum planes.
+	/// Returns 6 (far, near, right, left, bottom, top) planes representing frustum planes, all facing
+	/// inside. With reversed depth the first two are near, far.
 	/// @param[out] _outPlanes Array of 6 frustum planes.
 	/// @param _viewProj 4x4 view-projection matrix.
 	/// @param[in] _homogeneousNdc True for [-1,1] NDC (OpenGL), false for [0,1] (D3D).
@@ -287,6 +288,7 @@ namespace bx
 	Ray makeRay(float _x, float _y, const float* _invVp);
 
 	/// Intersect ray / AABB.
+	/// Ray that starts inside hits where it would've entered, with negative distance.
 	/// @param _ray Source ray.
 	/// @param _aabb Axis-aligned bounding box.
 	/// @param[out] _hit Optional hit result.
@@ -294,6 +296,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Aabb& _aabb, Hit* _hit = NULL);
 
 	/// Intersect ray / OBB.
+	/// Ray that starts inside hits where it would've entered, with negative distance.
 	/// @param _ray Source ray.
 	/// @param _obb Oriented bounding box.
 	/// @param[out] _hit Optional hit result.
@@ -301,6 +304,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Obb& _obb, Hit* _hit = NULL);
 
 	/// Intersect ray / cylinder.
+	/// Ray that starts inside doesn't hit.
 	/// @param _ray Source ray.
 	/// @param _cylinder Source cylinder.
 	/// @param[out] _hit Optional hit result.
@@ -308,6 +312,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Cylinder& _cylinder, Hit* _hit = NULL);
 
 	/// Intersect ray / capsule.
+	/// Ray that starts inside doesn't hit.
 	/// @param _ray Source ray.
 	/// @param _capsule Source capsule.
 	/// @param[out] _hit Optional hit result.
@@ -315,6 +320,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Capsule& _capsule, Hit* _hit = NULL);
 
 	/// Intersect ray / cone.
+	/// Ray that starts inside doesn't hit.
 	/// @param _ray Source ray.
 	/// @param _cone Source cone.
 	/// @param[out] _hit Optional hit result.
@@ -322,6 +328,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Cone& _cone, Hit* _hit = NULL);
 
 	/// Intersect ray / disk.
+	/// Only from the side disk's normal points to.
 	/// @param _ray Source ray.
 	/// @param _disk Source disk.
 	/// @param[out] _hit Optional hit result.
@@ -329,6 +336,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Disk& _disk, Hit* _hit = NULL);
 
 	/// Intersect ray / plane.
+	/// Only from the side plane's normal points to.
 	/// @param _ray Source ray.
 	/// @param _plane Source plane.
 	/// @param[out] _hit Optional hit result.
@@ -344,6 +352,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Plane& _plane, bool _doublesided, Hit* _hit = NULL);
 
 	/// Intersect ray / sphere.
+	/// Ray that starts inside doesn't hit.
 	/// @param _ray Source ray.
 	/// @param _sphere Source sphere.
 	/// @param[out] _hit Optional hit result.
@@ -351,6 +360,7 @@ namespace bx
 	bool intersect(const Ray& _ray, const Sphere& _sphere, Hit* _hit = NULL);
 
 	/// Intersect ray / triangle.
+	/// Only from the side triangle's normal points to.
 	/// @param _ray Source ray.
 	/// @param _triangle Source triangle.
 	/// @param[out] _hit Optional hit result.

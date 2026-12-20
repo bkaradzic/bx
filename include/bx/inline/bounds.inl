@@ -62,15 +62,15 @@ namespace bx
 
 	inline bool overlap(const Interval& _interval, float _t)
 	{
-		return _t > _interval.min
-			&& _t < _interval.max
+		return _t >= _interval.min
+			&& _t <= _interval.max
 			;
 	}
 
 	inline bool overlap(const Interval& _intervalA, const Interval& _intervalB)
 	{
-		return _intervalA.max > _intervalB.min
-			&& _intervalB.max > _intervalA.min
+		return _intervalA.max >= _intervalB.min
+			&& _intervalB.max >= _intervalA.min
 			;
 	}
 
