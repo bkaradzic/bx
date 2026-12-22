@@ -3,7 +3,6 @@
  * License: https://github.com/bkaradzic/bgfx#license-bsd-2-clause
  */
 
-#include <bx/rng.h>
 #include <bx/math.h>
 #include <bx/bounds.h>
 
@@ -36,50 +35,33 @@ namespace bx
 		_outAabb.max = add(_center, _extents);
 	}
 
-	void toAabb(Aabb& _outAabb, const Cylinder& _cylinder)
+	static Vec3 calcDiskExtents(const Vec3& _normal, float _radius)
 	{
 		// Reference(s):
 		// - https://web.archive.org/web/20181113055756/http://iquilezles.org/www/articles/diskbbox/diskbbox.htm
 		//
-		const Vec3 axis = sub(_cylinder.end, _cylinder.pos);
-		const Vec3 asq  = mul(axis, axis);
-		const Vec3 nsq  = mul(asq, 1.0f/dot(axis, axis) );
-		const Vec3 tmp  = sub(Vec3(1.0f), nsq);
+		const Vec3 nsq = mul(_normal, _normal);
 
-		const float inv = 1.0f/(tmp.x*tmp.y*tmp.z);
-
-		const Vec3 extent =
+		return
 		{
-			_cylinder.radius * tmp.x * sqrt( (nsq.x + nsq.y * nsq.z) * inv),
-			_cylinder.radius * tmp.y * sqrt( (nsq.y + nsq.z * nsq.x) * inv),
-			_cylinder.radius * tmp.z * sqrt( (nsq.z + nsq.x * nsq.y) * inv),
+			_radius * sqrt(nsq.y + nsq.z),
+			_radius * sqrt(nsq.z + nsq.x),
+			_radius * sqrt(nsq.x + nsq.y),
 		};
+	}
 
-		const Vec3 minP = sub(_cylinder.pos, extent);
-		const Vec3 minE = sub(_cylinder.end, extent);
-		const Vec3 maxP = add(_cylinder.pos, extent);
-		const Vec3 maxE = add(_cylinder.end, extent);
+	void toAabb(Aabb& _outAabb, const Cylinder& _cylinder)
+	{
+		const Vec3 axis   = normalize(sub(_cylinder.end, _cylinder.pos) );
+		const Vec3 extent = calcDiskExtents(axis, _cylinder.radius);
 
-		_outAabb.min = min(minP, minE);
-		_outAabb.max = max(maxP, maxE);
+		_outAabb.min = sub(min(_cylinder.pos, _cylinder.end), extent);
+		_outAabb.max = add(max(_cylinder.pos, _cylinder.end), extent);
 	}
 
 	void toAabb(Aabb& _outAabb, const Disk& _disk)
 	{
-		// Reference(s):
-		// - https://web.archive.org/web/20181113055756/http://iquilezles.org/www/articles/diskbbox/diskbbox.htm
-		//
-		const Vec3 nsq = mul(_disk.normal, _disk.normal);
-		const Vec3 one = { 1.0f, 1.0f, 1.0f };
-		const Vec3 tmp = sub(one, nsq);
-		const float inv = rcpSafe(tmp.x*tmp.y*tmp.z);
-
-		const Vec3 extent =
-		{
-			_disk.radius * tmp.x * sqrt( (nsq.x + nsq.y * nsq.z) * inv),
-			_disk.radius * tmp.y * sqrt( (nsq.y + nsq.z * nsq.x) * inv),
-			_disk.radius * tmp.z * sqrt( (nsq.z + nsq.x * nsq.y) * inv),
-		};
+		const Vec3 extent = calcDiskExtents(_disk.normal, _disk.radius);
 
 		_outAabb.min = sub(_disk.center, extent);
 		_outAabb.max = add(_disk.center, extent);
@@ -280,66 +262,49 @@ namespace bx
 
 	void calcMinBoundingSphere(Sphere& _sphere, const void* _vertices, uint32_t _numVertices, uint32_t _stride, float _step)
 	{
-		RngMwc rng;
+		// Reference(s):
+		//
+		// - Smaller Core-Sets for Balls, Mihai Badoiu, Kenneth L. Clarkson
 
-		uint8_t* vertex = (uint8_t*)_vertices;
+		Aabb aabb;
+		toAabb(aabb, _vertices, _numVertices, _stride);
 
-		Vec3 center(InitNone);
-		float* position = (float*)&vertex[0];
-		center.x = position[0];
-		center.y = position[1];
-		center.z = position[2];
+		Vec3  center   = getCenter(aabb);
+		Vec3  best     = center;
+		float bestSq   = kFloatInfinity;
 
-		position = (float*)&vertex[1*_stride];
-		center.x += position[0];
-		center.y += position[1];
-		center.z += position[2];
+		const uint32_t numSteps = uint32_t(ceil(1.0f/clamp(_step, 1.0e-6f, 1.0f) ) );
 
-		center.x *= 0.5f;
-		center.y *= 0.5f;
-		center.z *= 0.5f;
-
-		float xx = position[0] - center.x;
-		float yy = position[1] - center.y;
-		float zz = position[2] - center.z;
-		float maxDistSq = xx*xx + yy*yy + zz*zz;
-
-		float radiusStep = _step * 0.37f;
-
-		bool done;
-		do
+		for (uint32_t ii = 0; ii <= numSteps; ++ii)
 		{
-			done = true;
-			for (uint32_t ii = 0, index = rng.gen()%_numVertices; ii < _numVertices; ++ii, index = (index + 1)%_numVertices)
-			{
-				position = (float*)&vertex[index*_stride];
+			const uint8_t* vertex = (const uint8_t*)_vertices;
 
-				xx = position[0] - center.x;
-				yy = position[1] - center.y;
-				zz = position[2] - center.z;
-				float distSq = xx*xx + yy*yy + zz*zz;
+			Vec3  farthest  = center;
+			float maxDistSq = 0.0f;
+
+			for (uint32_t jj = 0; jj < _numVertices; ++jj, vertex += _stride)
+			{
+				const Vec3  pos    = load<Vec3>(vertex);
+				const float distSq = distanceSq(pos, center);
 
 				if (distSq > maxDistSq)
 				{
-					done = false;
-
-					center.x += xx * radiusStep;
-					center.y += yy * radiusStep;
-					center.z += zz * radiusStep;
-					const float newMaxDistSq = lerp(maxDistSq, distSq, _step);
-					maxDistSq = newMaxDistSq > maxDistSq
-						? newMaxDistSq
-						: distSq
-						;
-
-					break;
+					maxDistSq = distSq;
+					farthest  = pos;
 				}
 			}
 
-		} while (!done);
+			if (maxDistSq < bestSq)
+			{
+				bestSq = maxDistSq;
+				best   = center;
+			}
 
-		_sphere.center = center;
-		_sphere.radius = sqrt(maxDistSq);
+			center = lerp(center, farthest, 1.0f/float(ii + 2) );
+		}
+
+		_sphere.center = best;
+		_sphere.radius = sqrt(bestSq);
 	}
 
 	void buildFrustumPlanes(Plane* _result, const float* _viewProj, bool _homogeneousNdc)
@@ -457,10 +422,12 @@ namespace bx
 
 		if (NULL != _hit)
 		{
-			_hit->plane.normal.x = float( (t1.x == tmin) - (t0.x == tmin) );
-			_hit->plane.normal.y = float( (t1.y == tmin) - (t0.y == tmin) );
-			_hit->plane.normal.z = float( (t1.z == tmin) - (t0.z == tmin) );
-
+			_hit->plane.normal = mn.x == tmin
+				? Vec3{ -sign(_ray.dir.x), 0.0f, 0.0f }
+				: mn.y == tmin
+				? Vec3{ 0.0f, -sign(_ray.dir.y), 0.0f }
+				: Vec3{ 0.0f, 0.0f, -sign(_ray.dir.z) }
+				;
 			_hit->plane.dist = tmin;
 			_hit->pos        = getPointAt(_ray, tmin);
 		}
@@ -468,43 +435,66 @@ namespace bx
 		return true;
 	}
 
-	static constexpr Aabb kUnitAabb =
+	static Vec3 getRow(const Obb& _obb, uint32_t _row)
 	{
-		{ -1.0f, -1.0f, -1.0f },
-		{  1.0f,  1.0f,  1.0f },
-	};
+		const float* row = &_obb.mtx[_row*4];
+		return { row[0], row[1], row[2] };
+	}
 
 	bool intersect(const Ray& _ray, const Obb& _obb, Hit* _hit)
 	{
-		Aabb aabb;
-		toAabb(aabb, _obb);
+		Vec3 axis[3] = { getRow(_obb, 0), getRow(_obb, 1), getRow(_obb, 2) };
+		const Vec3 toCenter = sub(getRow(_obb, 3), _ray.pos);
 
-		if (!intersect(_ray, aabb) )
+		float    tmin  = -kFloatInfinity;
+		float    tmax  =  kFloatInfinity;
+		uint32_t enter = 0;
+
+		for (uint32_t ii = 0; ii < 3; ++ii)
+		{
+			const float lenSq = dot(axis[ii], axis[ii]);
+
+			if (kFloatSmallest >= lenSq)
+			{
+				axis[ii] = cross(axis[(ii + 1)%3], axis[(ii + 2)%3]);
+
+				if (kFloatSmallest >= dot(axis[ii], axis[ii]) )
+				{
+					return false;
+				}
+			}
+
+			const float invDir = rcpSafe(dot(axis[ii], _ray.dir) );
+			const float center = dot(axis[ii], toCenter);
+			const float t0     = (center - lenSq)*invDir;
+			const float t1     = (center + lenSq)*invDir;
+			const float tnear  = min(t0, t1);
+
+			if (tnear > tmin)
+			{
+				tmin  = tnear;
+				enter = ii;
+			}
+
+			tmax = min(tmax, max(t0, t1) );
+		}
+
+		if (0.0f > tmax
+		||  tmin > tmax)
 		{
 			return false;
 		}
 
-		float mtxInv[16];
-		mtxInverse(mtxInv, _obb.mtx);
-
-		Ray obbRay;
-		obbRay.pos = mul(_ray.pos, mtxInv);
-		obbRay.dir = mulXyz0(_ray.dir, mtxInv);
-
-		if (intersect(obbRay, kUnitAabb, _hit) )
+		if (NULL != _hit)
 		{
-			if (NULL != _hit)
-			{
-				_hit->pos = mul(_hit->pos, _obb.mtx);
+			const Vec3 normal = normalize(axis[enter]);
 
-				const Vec3 tmp = mulXyz0(_hit->plane.normal, _obb.mtx);
-				_hit->plane.normal = normalize(tmp);
-			}
-
-			return true;
+			_hit->plane.normal = 0.0f < dot(normal, _ray.dir) ? neg(normal) : normal;
+			_hit->plane.dist   = tmin;
+			_hit->pos          = getPointAt(_ray, tmin);
 		}
 
-		return false;
+		return true;
 	}
 
 	bool intersect(const Ray& _ray, const Disk& _disk, Hit* _hit)
@@ -523,202 +513,203 @@ namespace bx
 		return false;
 	}
 
-	static bool intersect(const Ray& _ray, const Cylinder& _cylinder, bool _capsule, Hit* _hit)
+	static float closestTo(const Ray& _ray, const Vec3& _pos)
 	{
-		Vec3 axis = sub(_cylinder.end, _cylinder.pos);
-		const Vec3 rc   = sub(_ray.pos, _cylinder.pos);
-		const Vec3 dxa  = cross(_ray.dir, axis);
+		return dot(sub(_pos, _ray.pos), _ray.dir)*rcpSafe(dot(_ray.dir, _ray.dir) );
+	}
 
-		const float len    = length(dxa);
-		const Vec3  normal = normalize(dxa);
-		const float dist   = abs(dot(rc, normal) );
-
-		if (dist > _cylinder.radius)
+	struct AxisRay
+	{
+		AxisRay(const Vec3& _pos, const Vec3& _dir, const Vec3& _axis)
+			: posAlong(dot(_pos, _axis) )
+			, dirAlong(dot(_dir, _axis) )
+			, posRadial(nms(_axis, posAlong, _pos) )
+			, dirRadial(nms(_axis, dirAlong, _dir) )
 		{
-			return false;
 		}
 
-		Vec3 vo = cross(rc, axis);
-		const float t0 = -dot(vo, normal) / len;
-
-		vo = normalize(cross(normal, axis) );
-
-		const float rsq   = square(_cylinder.radius);
-		const float ddoto = dot(_ray.dir, vo);
-		const float ss    = t0 - abs(sqrt(rsq - square(dist) ) / ddoto);
-
-		if (0.0f > ss)
+		bool intersect(float& _outEnter, float& _outLeave, float _radius) const
 		{
-			return false;
-		}
+			const float invLenSq = rcpSafe(dot(dirRadial, dirRadial) );
+			const float tc       = -dot(posRadial, dirRadial)*invLenSq;
+			const Vec3  closest  = mad(dirRadial, tc, posRadial);
+			const float inside   = square(_radius) - dot(closest, closest);
 
-		const Vec3 point = getPointAt(_ray, ss);
-
-		const float axisLen = length(axis);
-		axis = normalize(axis);
-		const float pdota  = dot(_cylinder.pos, axis);
-		const float height = dot(point, axis) - pdota;
-
-		if (0.0f    < height
-		&&  axisLen > height)
-		{
-			if (NULL != _hit)
-			{
-				const float t1 = height / axisLen;
-				const Vec3 pointOnAxis = lerp(_cylinder.pos, _cylinder.end, t1);
-
-				_hit->pos = point;
-
-				const Vec3 tmp = sub(point, pointOnAxis);
-				_hit->plane.normal = normalize(tmp);
-
-				_hit->plane.dist = ss;
-			}
-
-			return true;
-		}
-
-		if (_capsule)
-		{
-			const float rdota = dot(_ray.pos, axis);
-			const float pp    = rdota - pdota;
-			const float t1    = pp / axisLen;
-
-			const Vec3 pointOnAxis = lerp(_cylinder.pos, _cylinder.end, t1);
-			const Vec3 axisToRay   = sub(_ray.pos, pointOnAxis);
-
-			if (_cylinder.radius < length(axisToRay)
-			&&  0.0f > ss)
+			if (0.0f > inside)
 			{
 				return false;
 			}
 
-			Sphere sphere;
-			sphere.radius = _cylinder.radius;
-
-			sphere.center = 0.0f >= height
-				? _cylinder.pos
-				: _cylinder.end
-				;
-
-			return intersect(_ray, sphere, _hit);
+			const float half = sqrt(inside*invLenSq);
+			_outEnter = tc - half;
+			_outLeave = tc + half;
+			return true;
 		}
 
-		Plane plane(InitNone);
-		Vec3 pos(InitNone);
-
-		if (0.0f >= height)
+		Vec3 radialAt(float _t) const
 		{
-			plane.normal = neg(axis);
-			pos = _cylinder.pos;
-		}
-		else
-		{
-			plane.normal = axis;
-			pos = _cylinder.end;
+			return mad(dirRadial, _t, posRadial);
 		}
 
-		plane.dist = -dot(pos, plane.normal);
-
-		Hit tmpHit;
-		_hit = NULL != _hit ? _hit : &tmpHit;
-
-		if (intersect(_ray, plane, _hit) )
-		{
-			const Vec3 tmp = sub(pos, _hit->pos);
-			return dot(tmp, tmp) <= rsq;
-		}
-
-		return false;
-	}
+		float posAlong;
+		float dirAlong;
+		Vec3  posRadial;
+		Vec3  dirRadial;
+	};
 
 	bool intersect(const Ray& _ray, const Cylinder& _cylinder, Hit* _hit)
 	{
-		return intersect(_ray, _cylinder, false, _hit);
-	}
+		const Vec3  axis = sub(_cylinder.end, _cylinder.pos);
+		const float len  = length(axis);
+		const Vec3  up   = normalize(axis);
 
-	bool intersect(const Ray& _ray, const Capsule& _capsule, Hit* _hit)
-	{
-		static_assert(sizeof(Capsule) == sizeof(Cylinder) );
-		return intersect(_ray, *( (const Cylinder*)&_capsule), true, _hit);
-	}
+		const float tc  = closestTo(_ray, getPointAt(LineSegment{_cylinder.pos, _cylinder.end}, 0.5f) );
+		const Vec3  pos = getPointAt(_ray, tc);
 
-	bool intersect(const Ray& _ray, const Cone& _cone, Hit* _hit)
-	{
-		const Vec3 axis = sub(_cone.pos, _cone.end);
+		const AxisRay ray(sub(pos, _cylinder.pos), _ray.dir, up);
 
-		const float len = length(axis);
-		const Vec3 normal = normalize(axis);
+		float enter, leave;
 
-		Disk disk;
-		disk.center = _cone.pos;
-		disk.normal = normal;
-		disk.radius = _cone.radius;
-
-		Hit tmpInt;
-		Hit* out = NULL != _hit ? _hit : &tmpInt;
-		bool hit = intersect(_ray, disk, out);
-
-		const Vec3 ro = sub(_ray.pos, _cone.end);
-
-		const float hyp    = sqrt(square(_cone.radius) + square(len) );
-		const float cosaSq = square(len/hyp);
-		const float ndoto  = dot(normal, ro);
-		const float ndotd  = dot(normal, _ray.dir);
-
-		const float aa = square(ndotd) - cosaSq;
-		const float bb = 2.0f * (ndotd*ndoto - dot(_ray.dir, ro)*cosaSq);
-		const float cc = square(ndoto) - dot(ro, ro)*cosaSq;
-
-		float det = bb*bb - 4.0f*aa*cc;
-
-		if (0.0f > det)
+		if (!ray.intersect(enter, leave, _cylinder.radius) )
 		{
-			return hit;
+			return false;
 		}
 
-		det = sqrt(det);
-		const float invA2 = 1.0f / (2.0f*aa);
-		const float t1 = (-bb - det) * invA2;
-		const float t2 = (-bb + det) * invA2;
+		const float invAlong = rcpSafe(ray.dirAlong);
+		const float t0       = (0.0f - ray.posAlong)*invAlong;
+		const float t1       = (len  - ray.posAlong)*invAlong;
+		const float enterCap = min(t0, t1);
+		const float tt       = max(enter, enterCap);
 
-		float tt = t1;
-		if (0.0f > t1
-		|| (0.0f < t2 && t2 < t1) )
+		if (tt > min(leave, max(t0, t1) )
+		||  0.0f > tc + tt)
 		{
-			tt = t2;
-		}
-
-		if (0.0f > tt)
-		{
-			return hit;
-		}
-
-		const Vec3 hitPos = getPointAt(_ray, tt);
-		const Vec3 point  = sub(hitPos, _cone.end);
-
-		const float hh = dot(normal, point);
-
-		if (0.0f > hh
-		||  len  < hh)
-		{
-			return hit;
+			return false;
 		}
 
 		if (NULL != _hit)
 		{
-			if (!hit
-			||  tt < _hit->plane.dist)
+			_hit->plane.normal = enter >= enterCap
+				? normalize(ray.radialAt(enter) )
+				: mul(up, -sign(ray.dirAlong) )
+				;
+			_hit->plane.dist = tc + tt;
+			_hit->pos        = mad(_ray.dir, tt, pos);
+		}
+
+		return true;
+	}
+
+	bool intersect(const Ray& _ray, const Capsule& _capsule, Hit* _hit)
+	{
+		const Vec3  axis = sub(_capsule.end, _capsule.pos);
+		const float len  = length(axis);
+
+		const float tc  = closestTo(_ray, getPointAt(LineSegment{_capsule.pos, _capsule.end}, 0.5f) );
+		const Vec3  pos = getPointAt(_ray, tc);
+
+		const AxisRay ray(sub(pos, _capsule.pos), _ray.dir, normalize(axis) );
+
+		float enter, leave;
+
+		if (!ray.intersect(enter, leave, _capsule.radius) )
+		{
+			return false;
+		}
+
+		const float along = ray.posAlong + ray.dirAlong*enter;
+
+		if (0.0f > along
+		||  len  < along)
+		{
+			return intersect(_ray, Sphere{0.0f > along ? _capsule.pos : _capsule.end, _capsule.radius}, _hit);
+		}
+
+		if (0.0f > tc + enter)
+		{
+			return false;
+		}
+
+		if (NULL != _hit)
+		{
+			_hit->plane.normal = normalize(ray.radialAt(enter) );
+			_hit->plane.dist   = tc + enter;
+			_hit->pos          = mad(_ray.dir, enter, pos);
+		}
+
+		return true;
+	}
+
+	bool intersect(const Ray& _ray, const Cone& _cone, Hit* _hit)
+	{
+		const Vec3  axis  = sub(_cone.pos, _cone.end);
+		const float len   = length(axis);
+		const Vec3  down  = normalize(axis);
+		const float slope = _cone.radius*rcpSafe(len);
+
+		const float tc  = closestTo(_ray, getPointAt(LineSegment{_cone.pos, _cone.end}, 0.5f) );
+		const Vec3  pos = getPointAt(_ray, tc);
+
+		const AxisRay ray(sub(pos, _cone.end), _ray.dir, down);
+
+		float tt = 0.0f;
+		Vec3  normal = down;
+
+		const float tb     = (len - ray.posAlong)*rcpSafe(ray.dirAlong);
+		const Vec3  onBase = ray.radialAt(tb);
+
+		if (0.0f > ray.dirAlong
+		&&  dot(onBase, onBase) <= square(_cone.radius) )
+		{
+			tt = tb;
+		}
+		else
+		{
+			const float posSlope = ray.posAlong*slope;
+			const float dirSlope = ray.dirAlong*slope;
+
+			const float aa = dot(ray.dirRadial, ray.dirRadial) - square(dirSlope);
+			const float bb = dot(ray.posRadial, ray.dirRadial) - posSlope*dirSlope;
+			const float cc = dot(ray.posRadial, ray.posRadial) - square(posSlope);
+
+			const float det = square(bb) - aa*cc;
+
+			if (-1.0e-6f*square(bb) > det)
 			{
-				_hit->plane.dist = tt;
-				_hit->pos  = hitPos;
-
-				const float scale = hh / dot(point, point);
-				const Vec3 pointScaled = mul(point, scale);
-
-				const Vec3 tmp = sub(pointScaled, normal);
-				_hit->plane.normal = normalize(tmp);
+				return false;
 			}
+
+			const float detSqrt = sqrt(max(det, 0.0f) );
+			tt = 0.0f < bb
+				? (-bb - detSqrt)*rcpSafe(aa)
+				: cc*rcpSafe(detSqrt - bb)
+				;
+
+			const float along = ray.posAlong + ray.dirAlong*tt;
+			const float slack = len*1.0e-5f;
+
+			if (-slack      > along
+			||  len + slack < along)
+			{
+				return false;
+			}
+
+			const Vec3  radial    = ray.radialAt(tt);
+			const float radialLen = length(radial);
+			const float invLen    = (len + _cone.radius)*1.0e-5f < radialLen ? 1.0f/radialLen : 0.0f;
+			normal = normalize(nms(down, slope, mul(radial, invLen) ) );
+		}
+
+		if (0.0f > tc + tt)
+		{
+			return false;
+		}
+
+		if (NULL != _hit)
+		{
+			_hit->plane.normal = normal;
+			_hit->plane.dist   = tc + tt;
+			_hit->pos          = mad(_ray.dir, tt, pos);
 		}
 
 		return true;
@@ -729,8 +720,15 @@ namespace bx
 		const float dist  = distance(_plane, _ray.pos);
 		const float ndotd = dot(_ray.dir, _plane.normal);
 
-		if (!_doublesided
-		&& (0.0f > dist || 0.0f < ndotd) )
+		if (0.0f == ndotd
+		|| (!_doublesided && (0.0f > dist || 0.0f < ndotd) ) )
+		{
+			return false;
+		}
+
+		const float tt = -dist/ndotd;
+
+		if (0.0f > tt)
 		{
 			return false;
 		}
@@ -738,8 +736,6 @@ namespace bx
 		if (NULL != _hit)
 		{
 			_hit->plane.normal = _plane.normal;
-
-			float tt = -dist/ndotd;
 			_hit->plane.dist = tt;
 			_hit->pos = getPointAt(_ray, tt);
 		}
@@ -749,27 +745,17 @@ namespace bx
 
 	bool intersect(const Ray& _ray, const Sphere& _sphere, Hit* _hit)
 	{
-		const Vec3 rs = sub(_ray.pos, _sphere.center);
+		const float tc      = closestTo(_ray, _sphere.center);
+		const Vec3  closest = sub(getPointAt(_ray, tc), _sphere.center);
+		const float inside  = square(_sphere.radius) - dot(closest, closest);
 
-		const float bb = dot(rs, _ray.dir);
-		if (0.0f < bb)
+		if (0.0f >= inside)
 		{
 			return false;
 		}
 
-		const float aa = dot(_ray.dir, _ray.dir);
-		const float cc = dot(rs, rs) - square(_sphere.radius);
-
-		const float discriminant = bb*bb - aa*cc;
-
-		if (0.0f >= discriminant)
-		{
-			return false;
-		}
-
-		const float sqrtDiscriminant = sqrt(discriminant);
-		const float invA = 1.0f / aa;
-		const float tt = -(bb + sqrtDiscriminant)*invA;
+		const float half = sqrt(inside*rcpSafe(dot(_ray.dir, _ray.dir) ) );
+		const float tt   = tc - half;
 
 		if (0.0f >= tt)
 		{
@@ -778,13 +764,11 @@ namespace bx
 
 		if (NULL != _hit)
 		{
-			_hit->plane.dist = tt;
+			const Vec3 point = mad(_ray.dir, -half, closest);
 
-			const Vec3 point = getPointAt(_ray, tt);
-			_hit->pos = point;
-
-			const Vec3 tmp = sub(point, _sphere.center);
-			_hit->plane.normal = normalize(tmp);
+			_hit->plane.normal = normalize(point);
+			_hit->plane.dist   = tt;
+			_hit->pos          = add(_sphere.center, point);
 		}
 
 		return true;
@@ -799,12 +783,19 @@ namespace bx
 		const Vec3 dxo    = cross(_ray.dir, vo);
 		const float det = dot(normal, _ray.dir);
 
-		if (0.0f < det)
+		if (0.0f <= det)
 		{
 			return false;
 		}
 
 		const float invDet = 1.0f/det;
+		const float tt     = dot(normal, vo) * invDet;
+
+		if (0.0f > tt)
+		{
+			return false;
+		}
+
 		const float bz = dot(dxo, edge02) * invDet;
 		const float by = dot(dxo, edge10) * invDet;
 		const float bx = 1.0f - by - bz;
@@ -820,7 +811,6 @@ namespace bx
 		{
 			_hit->plane.normal = normalize(normal);
 
-			const float tt = dot(normal, vo) * invDet;
 			_hit->plane.dist = tt;
 			_hit->pos  = getPointAt(_ray, tt);
 		}
@@ -849,15 +839,6 @@ namespace bx
 		return { uu, vv, ww };
 	}
 
-	Vec3 cartesian(const Triangle& _triangle, const Vec3& _uvw)
-	{
-		const Vec3 b0 = mul(_triangle.v0, _uvw.x);
-		const Vec3 b1 = mul(_triangle.v1, _uvw.y);
-		const Vec3 b2 = mul(_triangle.v2, _uvw.z);
-
-		return add(add(b0, b1), b2);
-	}
-
 	void calcPlane(Plane& _outPlane, const Disk& _disk)
 	{
 		calcPlane(_outPlane, _disk.normal, _disk.center);
@@ -871,177 +852,6 @@ namespace bx
 	float projectToAxis(const Vec3& _axis, const Vec3& _point)
 	{
 		return dot(_axis, _point);
-	}
-
-	Interval projectToAxis(const Vec3& _axis, const Vec3* _points, uint32_t _num)
-	{
-		Interval interval(projectToAxis(_axis, _points[0]) );
-
-		for (uint32_t ii = 1; ii < _num; ++ii)
-		{
-			interval.expand(projectToAxis(_axis, _points[ii]) );
-		}
-
-		return interval;
-	}
-
-	Interval projectToAxis(const Vec3& _axis, const Aabb& _aabb)
-	{
-		const float extent = abs(projectToAxis(abs(_axis), getExtents(_aabb) ) );
-		const float center =     projectToAxis(    _axis , getCenter (_aabb) );
-		return
-		{
-			center - extent,
-			center + extent,
-		};
-	}
-
-	Interval projectToAxis(const Vec3& _axis, const Triangle& _triangle)
-	{
-		const float a0 = projectToAxis(_axis, _triangle.v0);
-		const float a1 = projectToAxis(_axis, _triangle.v1);
-		const float a2 = projectToAxis(_axis, _triangle.v2);
-		return
-		{
-			min(a0, a1, a2),
-			max(a0, a1, a2),
-		};
-	}
-
-	struct Srt
-	{
-		Quaternion rotation    = InitIdentity;
-		Vec3       translation = InitZero;
-		Vec3       scale       = InitZero;
-	};
-
-	Srt toSrt(const Aabb& _aabb)
-	{
-		return { InitIdentity, getCenter(_aabb), getExtents(_aabb) };
-	}
-
-	Srt toSrt(const void* _mtx)
-	{
-		Srt result;
-
-		const float* mtx = (const float*)_mtx;
-
-		result.translation = { mtx[12], mtx[13], mtx[14] };
-
-		float xx = mtx[ 0];
-		float xy = mtx[ 1];
-		float xz = mtx[ 2];
-		float yx = mtx[ 4];
-		float yy = mtx[ 5];
-		float yz = mtx[ 6];
-		float zx = mtx[ 8];
-		float zy = mtx[ 9];
-		float zz = mtx[10];
-
-		result.scale =
-		{
-			sqrt(xx*xx + xy*xy + xz*xz),
-			sqrt(yx*yx + yy*yy + yz*yz),
-			sqrt(zx*zx + zy*zy + zz*zz),
-		};
-
-		const Vec3 invScale = rcpSafe(result.scale);
-
-		xx *= invScale.x;
-		xy *= invScale.x;
-		xz *= invScale.x;
-		yx *= invScale.y;
-		yy *= invScale.y;
-		yz *= invScale.y;
-		zx *= invScale.z;
-		zy *= invScale.z;
-		zz *= invScale.z;
-
-		const float trace = xx + yy + zz;
-
-		if (0.0f < trace)
-		{
-			const float invS = 0.5f * rsqrt(trace + 1.0f);
-			result.rotation =
-			{
-				(yz - zy) * invS,
-				(zx - xz) * invS,
-				(xy - yx) * invS,
-				0.25f     / invS,
-			};
-		}
-		else
-		{
-			if (xx > yy
-			&&  xx > zz)
-			{
-				const float invS = 0.5f * sqrt(max(1.0f + xx - yy - zz, 1e-8f) );
-				result.rotation =
-				{
-					0.25f     / invS,
-					(xy + yx) * invS,
-					(xz + zx) * invS,
-					(yz - zy) * invS,
-				};
-			}
-			else if (yy > zz)
-			{
-				const float invS = 0.5f * sqrt(max(1.0f + yy - xx - zz, 1e-8f) );
-				result.rotation =
-				{
-					(xy + yx) * invS,
-					0.25f     / invS,
-					(yz + zy) * invS,
-					(zx - xz) * invS,
-				};
-			}
-			else
-			{
-				const float invS = 0.5f * sqrt(max(1.0f + zz - xx - yy, 1e-8f) );
-				result.rotation =
-				{
-					(xz + zx) * invS,
-					(yz + zy) * invS,
-					0.25f     / invS,
-					(xy - yx) * invS,
-				};
-			}
-		}
-
-		return result;
-	}
-
-	void mtxFromSrt(float* _outMtx, const Srt& _srt)
-	{
-		mtxFromQuaternion(_outMtx, _srt.rotation);
-
-		store<Vec3>(&_outMtx[0], mul(load<Vec3>(&_outMtx[0]), _srt.scale.x) );
-		store<Vec3>(&_outMtx[4], mul(load<Vec3>(&_outMtx[4]), _srt.scale.y) );
-		store<Vec3>(&_outMtx[8], mul(load<Vec3>(&_outMtx[8]), _srt.scale.z) );
-
-		store<Vec3>(&_outMtx[12], _srt.translation);
-	}
-
-	bool intersect(Line& _outLine, const Plane& _planeA, const Plane& _planeB)
-	{
-		const Vec3  axb   = cross(_planeA.normal, _planeB.normal);
-		const float denom = dot(axb, axb);
-
-		if (isNearZero(denom) )
-		{
-			return false;
-		}
-
-		const Vec3 bxaxb = cross(_planeB.normal, axb);
-		const Vec3 axbxa = cross(axb, _planeA.normal);
-		const Vec3 tmp0  = mul(bxaxb, _planeA.dist);
-		const Vec3 tmp1  = mul(axbxa, _planeB.dist);
-		const Vec3 tmp2  = add(tmp0, tmp1);
-
-		_outLine.pos = mul(tmp2, -1.0f/denom);
-		_outLine.dir = normalize(axb);
-
-		return true;
 	}
 
 	Vec3 intersectPlanes(const Plane& _pa, const Plane& _pb, const Plane& _pc)
@@ -1147,7 +957,7 @@ namespace bx
 	{
 		const float pd = distance(_plane, _line.pos);
 		const float ed = distance(_plane, _line.end);
-		return min(max(pd*ed, 0.0f), abs(pd), abs(ed) );
+		return 0.0f >= pd*ed ? 0.0f : min(abs(pd), abs(ed) );
 	}
 
 	Vec3 closestPoint(const Line& _line, const Vec3& _point)
@@ -1224,6 +1034,13 @@ namespace bx
 		}
 	}
 
+	static float distanceSq(const LineSegment& _a, const LineSegment& _b)
+	{
+		float ta, tb;
+		closestPoint(_a, _b, ta, tb);
+		return distanceSq(getPointAt(_a, ta), getPointAt(_b, tb) );
+	}
+
 	Vec3 closestPoint(const Plane& _plane, const Vec3& _point)
 	{
 		const float dist = distance(_plane, _point);
@@ -1237,15 +1054,18 @@ namespace bx
 
 	Vec3 closestPoint(const Obb& _obb, const Vec3& _point)
 	{
-		const Srt srt = toSrt(_obb.mtx);
+		const Vec3 center = getRow(_obb, 3);
+		const Vec3 dir    = sub(_point, center);
 
-		Aabb aabb;
-		toAabb(aabb, srt.scale);
+		Vec3 result = center;
 
-		const Vec3 obbSpacePos = mul(sub(_point, srt.translation), conjugate(srt.rotation) );
-		const Vec3 pos = closestPoint(aabb, obbSpacePos);
+		for (uint32_t ii = 0; ii < 3; ++ii)
+		{
+			const Vec3 axis = getRow(_obb, ii);
+			result = mad(axis, clamp(divSafe(dot(dir, axis), dot(axis, axis) ), -1.0f, 1.0f), result);
+		}
 
-		return add(mul(pos, srt.rotation), srt.translation);
+		return result;
 	}
 
 	Vec3 closestPoint(const Vec3& _center, const Vec3& _halfExtents, const Quaternion& _rotation, const Vec3& _point)
@@ -1259,26 +1079,761 @@ namespace bx
 		return add(_center, mul(clamped, _rotation) );
 	}
 
+	static Vec3 closestPoint(const Vec3& _v0, const Vec3& _v1, const Vec3& _v2, const Vec3& _point, uint32_t& _outMask)
+	{
+		// Reference(s):
+		//
+		// - Real-Time Collision Detection, Christer Ericson, 5.1.5 Closest Point on Triangle to Point
+
+		const Vec3 e01 = sub(_v1, _v0);
+		const Vec3 e02 = sub(_v2, _v0);
+
+		const Vec3  p0 = sub(_point, _v0);
+		const float d1 = dot(e01, p0);
+		const float d2 = dot(e02, p0);
+
+		if (0.0f >= d1
+		&&  0.0f >= d2)
+		{
+			_outMask = 1;
+			return _v0;
+		}
+
+		const Vec3  p1 = sub(_point, _v1);
+		const float d3 = dot(e01, p1);
+		const float d4 = dot(e02, p1);
+
+		if (0.0f <= d3
+		&&  d4   <= d3)
+		{
+			_outMask = 2;
+			return _v1;
+		}
+
+		const Vec3  p2 = sub(_point, _v2);
+		const float d5 = dot(e01, p2);
+		const float d6 = dot(e02, p2);
+
+		if (0.0f <= d6
+		&&  d5   <= d6)
+		{
+			_outMask = 4;
+			return _v2;
+		}
+
+		const float w2 = d1*d4 - d3*d2;
+
+		if (0.0f >= w2
+		&&  0.0f <= d1
+		&&  0.0f >= d3
+		&&  d1   >  d3)
+		{
+			_outMask = 1|2;
+			return mad(e01, divSafe(d1, d1 - d3), _v0);
+		}
+
+		const float w1 = d5*d2 - d1*d6;
+
+		if (0.0f >= w1
+		&&  0.0f <= d2
+		&&  0.0f >= d6
+		&&  d2   >  d6)
+		{
+			_outMask = 1|4;
+			return mad(e02, divSafe(d2, d2 - d6), _v0);
+		}
+
+		const float w0  = d3*d6 - d5*d4;
+		const float d43 = d4 - d3;
+		const float d56 = d5 - d6;
+
+		if (0.0f >= w0
+		&&  0.0f <= d43
+		&&  0.0f <= d56
+		&&  0.0f <  d43 + d56)
+		{
+			_outMask = 2|4;
+			return mad(sub(_v2, _v1), divSafe(d43, d43 + d56), _v1);
+		}
+
+		const Vec3  normal = cross(e01, e02);
+		const float lenSq  = dot(normal, normal);
+
+		if (lenSq > 1.0e-12f*dot(e01, e01)*dot(e02, e02) )
+		{
+			_outMask = 1|2|4;
+			return nms(normal, dot(normal, p0)/lenSq, _point);
+		}
+
+		const LineSegment edge[] = { { _v0, _v1 }, { _v0, _v2 }, { _v1, _v2 } };
+		const uint32_t    mask[] = { 1|2, 1|4, 2|4 };
+
+		Vec3  result  = _v0;
+		float closest = kFloatInfinity;
+
+		for (uint32_t ii = 0; ii < BX_COUNTOF(edge); ++ii)
+		{
+			const Vec3  pos    = closestPoint(edge[ii], _point);
+			const float distSq = distanceSq(pos, _point);
+
+			if (distSq < closest)
+			{
+				closest  = distSq;
+				result   = pos;
+				_outMask = mask[ii];
+			}
+		}
+
+		return result;
+	}
+
 	Vec3 closestPoint(const Triangle& _triangle, const Vec3& _point)
 	{
+		uint32_t ignored;
+		return closestPoint(_triangle.v0, _triangle.v1, _triangle.v2, _point, ignored);
+	}
+
+	static Vec3 support(const Capsule& _capsule, const Vec3& _dir)
+	{
+		return dot(_dir, _capsule.pos) >= dot(_dir, _capsule.end) ? _capsule.pos : _capsule.end;
+	}
+
+	static Vec3 support(const Aabb& _aabb, const Vec3& _dir)
+	{
+		return
+		{
+			0.0f > _dir.x ? _aabb.min.x : _aabb.max.x,
+			0.0f > _dir.y ? _aabb.min.y : _aabb.max.y,
+			0.0f > _dir.z ? _aabb.min.z : _aabb.max.z,
+		};
+	}
+
+	static Vec3 support(const Triangle& _triangle, const Vec3& _dir)
+	{
+		const float d0 = dot(_dir, _triangle.v0);
+		const float d1 = dot(_dir, _triangle.v1);
+		const float d2 = dot(_dir, _triangle.v2);
+
+		if (d0 >= d1)
+		{
+			return d0 >= d2 ? _triangle.v0 : _triangle.v2;
+		}
+
+		return d1 >= d2 ? _triangle.v1 : _triangle.v2;
+	}
+
+	struct Round
+	{
+		Vec3  pos    = InitNone;
+		Vec3  end    = InitNone;
+		Vec3  axis   = InitNone;
+		float radius;
+		float endRadius;
+	};
+
+	static Vec3 support(const Round& _round, const Vec3& _dir)
+	{
+		const float dirSq  = dot(_dir, _dir);
+		Vec3        radial = nms(_round.axis, dot(_dir, _round.axis), _dir);
+		float       lenSq  = dot(radial, radial);
+
+		if (lenSq < 1.0e-2f*dirSq)
+		{
+			radial = nms(_round.axis, dot(radial, _round.axis), radial);
+			lenSq  = dot(radial, radial);
+		}
+
+		const float invLen = lenSq <= 1.0e-12f*dirSq ? 0.0f : rsqrt(lenSq);
+
+		const Vec3 pos = mad(radial, _round.radius   *invLen, _round.pos);
+		const Vec3 end = mad(radial, _round.endRadius*invLen, _round.end);
+
+		return dot(_dir, pos) >= dot(_dir, end) ? pos : end;
+	}
+
+	template<typename Ty>
+	static const Ty& toConvex(const Ty& _shape)
+	{
+		return _shape;
+	}
+
+	static Round toConvex(const Disk& _disk)
+	{
+		return { _disk.center, _disk.center, _disk.normal, _disk.radius, _disk.radius };
+	}
+
+	static Round toConvex(const Cylinder& _cylinder)
+	{
+		return { _cylinder.pos, _cylinder.end, normalize(sub(_cylinder.end, _cylinder.pos) ), _cylinder.radius, _cylinder.radius };
+	}
+
+	static Round toConvex(const Cone& _cone)
+	{
+		return { _cone.pos, _cone.end, normalize(sub(_cone.end, _cone.pos) ), _cone.radius, 0.0f };
+	}
+
+	template<typename Ty>
+	static float getMargin(const Ty& /*_shape*/)
+	{
+		return 0.0f;
+	}
+
+	static float getMargin(const Capsule& _capsule)
+	{
+		return _capsule.radius;
+	}
+
+	struct Simplex
+	{
+		bool reduce(Vec3& _outClosest)
+		{
+			uint32_t mask = 0;
+
+			switch (num)
+			{
+			case 1:
+				_outClosest = vertex[0];
+				return true;
+
+			case 2:
+				{
+					float tt;
+					_outClosest = closestPoint(LineSegment{vertex[0], vertex[1]}, Vec3(0.0f), tt);
+					mask = 0.0f >= tt ? 1 : 1.0f <= tt ? 2 : 1|2;
+				}
+				break;
+
+			case 3:
+				_outClosest = closestPoint(vertex[0], vertex[1], vertex[2], Vec3(0.0f), mask);
+				break;
+
+			default:
+				{
+					static constexpr uint8_t kFace[3][4] =
+					{
+						{ 0, 1, 3, 2 },
+						{ 0, 2, 3, 1 },
+						{ 1, 2, 3, 0 },
+					};
+
+					float closestSq = kFloatInfinity;
+
+					for (uint32_t ii = 0; ii < BX_COUNTOF(kFace); ++ii)
+					{
+						const uint8_t* face = kFace[ii];
+						const Vec3& v0 = vertex[face[0] ];
+						const Vec3& v1 = vertex[face[1] ];
+						const Vec3& v2 = vertex[face[2] ];
+
+						const Vec3  normal   = cross(sub(v1, v0), sub(v2, v0) );
+						const float origin   = -dot(normal, v0);
+						const float opposite =  dot(normal, sub(vertex[face[3] ], v0) );
+
+						if (0.0f < origin*opposite)
+						{
+							continue;
+						}
+
+						uint32_t faceMask;
+						const Vec3  pos    = closestPoint(v0, v1, v2, Vec3(0.0f), faceMask);
+						const float distSq = dot(pos, pos);
+
+						if (distSq < closestSq)
+						{
+							closestSq   = distSq;
+							_outClosest = pos;
+							mask = 0
+								| (0 != (faceMask & 1) ? 1<<face[0] : 0)
+								| (0 != (faceMask & 2) ? 1<<face[1] : 0)
+								| (0 != (faceMask & 4) ? 1<<face[2] : 0)
+								;
+						}
+					}
+
+					if (0 == mask)
+					{
+						return false;
+					}
+				}
+				break;
+			}
+
+			uint32_t count = 0;
+
+			for (uint32_t ii = 0; ii < num; ++ii)
+			{
+				if (0 != (mask & (1<<ii) ) )
+				{
+					vertex[count++] = vertex[ii];
+				}
+			}
+
+			num = count;
+
+			if (2 == num)
+			{
+				const Vec3 axis = sub(vertex[1], vertex[0]);
+				_outClosest = nms(axis, divSafe(dot(_outClosest, axis), dot(axis, axis) ), _outClosest);
+			}
+
+			return true;
+		}
+
+		Vec3 vertex[4] = { InitNone, InitNone, InitNone, InitNone };
+		uint32_t num   = 0;
+	};
+
+	template<typename TyA, typename TyB>
+	static bool overlapConvexImpl(const TyA& _a, const TyB& _b, const Vec3& _closest)
+	{
+		// Reference(s):
+		//
+		// - A Fast and Robust GJK Implementation for Collision Detection of Convex Objects,
+		//   Gino van den Bergen
+
+		const float marginSq = square(getMargin(_a) + getMargin(_b) );
+
+		Vec3  closest   = _closest;
+		float closestSq = dot(closest, closest);
+		float maxSq     = closestSq;
+
+		Simplex simplex;
+
+		for (uint32_t ii = 0; ii < 64; ++ii)
+		{
+			if (closestSq <= max(marginSq, 1.0e-12f*maxSq) )
+			{
+				return true;
+			}
+
+			const Vec3  vertex = sub(support(_a, neg(closest) ), support(_b, closest) );
+			const float along  = dot(closest, vertex);
+
+			if (0.0f < along
+			&&  square(along) > marginSq*closestSq)
+			{
+				return false;
+			}
+
+			if (closestSq - along <= 1.0e-6f*closestSq)
+			{
+				return false;
+			}
+
+			maxSq = max(maxSq, dot(vertex, vertex) );
+
+			simplex.vertex[simplex.num++] = vertex;
+
+			if (!simplex.reduce(closest) )
+			{
+				return true;
+			}
+
+			const float distSq = dot(closest, closest);
+
+			if (0 != ii
+			&&  distSq >= closestSq)
+			{
+				return closestSq <= 1.0e-9f*maxSq;
+			}
+
+			closestSq = distSq;
+		}
+
+		return false;
+	}
+
+	template<typename TyA, typename TyB>
+	static bool overlapConvex(const TyA& _a, const TyB& _b, const Vec3& _posA, const Vec3& _posB)
+	{
+		return overlapConvexImpl(toConvex(_a), toConvex(_b), sub(_posA, _posB) );
+	}
+
+	static LineSegment getAxis(const Capsule& _capsule)
+	{
+		return { _capsule.pos, _capsule.end };
+	}
+
+	static LineSegment getAxis(const Cylinder& _cylinder)
+	{
+		return { _cylinder.pos, _cylinder.end };
+	}
+
+	static LineSegment getAxis(const Cone& _cone)
+	{
+		return { _cone.pos, _cone.end };
+	}
+
+	static Vec3 closestPoint(const Capsule& _capsule, const Vec3& _pos)
+	{
+		const Vec3  pos  = closestPoint(getAxis(_capsule), _pos);
+		const Vec3  dir  = sub(_pos, pos);
+		const float dist = length(dir);
+
+		return dist <= _capsule.radius ? _pos : mad(dir, _capsule.radius/dist, pos);
+	}
+
+	static Vec3 closestPoint(const Disk& _disk, const Vec3& _pos)
+	{
+		const Vec3  dir    = sub(_pos, _disk.center);
+		const Vec3  radial = nms(_disk.normal, dot(dir, _disk.normal), dir);
+		const float dist   = length(radial);
+
+		return mad(radial, dist <= _disk.radius ? 1.0f : _disk.radius/dist, _disk.center);
+	}
+
+	static Vec3 closestPoint(const Cylinder& _cylinder, const Vec3& _pos)
+	{
+		const Vec3  axis   = sub(_cylinder.end, _cylinder.pos);
+		const Vec3  dir    = sub(_pos, _cylinder.pos);
+		const float tt     = divSafe(dot(axis, dir), dot(axis, axis) );
+		const Vec3  radial = nms(axis, tt, dir);
+		const float dist   = length(radial);
+		const Vec3  pos    = mad(axis, clamp(tt, 0.0f, 1.0f), _cylinder.pos);
+
+		return mad(radial, dist <= _cylinder.radius ? 1.0f : _cylinder.radius/dist, pos);
+	}
+
+	static Vec3 closestPoint(const Cone& _cone, const Vec3& _pos)
+	{
+		const Vec3  axis   = sub(_cone.end, _cone.pos);
+		const Vec3  dir    = sub(_pos, _cone.pos);
+		const float lenSq  = dot(axis, axis);
+		const float tt     = divSafe(dot(axis, dir), lenSq);
+		const Vec3  radial = nms(axis, tt, dir);
+		const float dist   = length(radial);
+
+		const float side   = divSafe(tt*lenSq - (dist - _cone.radius)*_cone.radius, lenSq + square(_cone.radius) );
+		const float ts     = clamp(min(max(tt, 0.0f), side), 0.0f, 1.0f);
+		const float radius = _cone.radius*(1.0f - ts);
+
+		return mad(radial, dist <= radius ? 1.0f : radius/dist, mad(axis, ts, _cone.pos) );
+	}
+
+	static Vec3 getInside(const Aabb& _aabb)
+	{
+		return getCenter(_aabb);
+	}
+
+	static Vec3 getInside(const Capsule& _capsule)
+	{
+		return getPointAt(getAxis(_capsule), 0.5f);
+	}
+
+	static Vec3 getInside(const Cylinder& _cylinder)
+	{
+		return getPointAt(getAxis(_cylinder), 0.5f);
+	}
+
+	static Vec3 getInside(const Cone& _cone)
+	{
+		return getPointAt(getAxis(_cone), 0.25f);
+	}
+
+	template<typename Ty>
+	static bool isApart(const Triangle& _triangle, const Ty& _shape)
+	{
+		const Vec3  e01    = sub(_triangle.v1, _triangle.v0);
+		const Vec3  e02    = sub(_triangle.v2, _triangle.v0);
+		const Vec3  normal = cross(e01, e02);
+		const float lenSq  = dot(normal, normal);
+
+		if (lenSq <= 1.0e-8f*dot(e01, e01)*dot(e02, e02) )
+		{
+			return false;
+		}
+
 		Plane plane(InitNone);
-		calcPlane(plane, _triangle);
+		calcPlane(plane, mul(normal, rsqrt(lenSq) ), _triangle.v0);
 
-		const Vec3 pos = closestPoint(plane, _point);
-		const Vec3 uvw = barycentric(_triangle, pos);
+		return !overlap(plane, _shape);
+	}
 
-		return cartesian(_triangle, clamp<Vec3>(uvw, Vec3(0.0f), Vec3(1.0f) ) );
+	template<typename TyA, typename TyB>
+	static bool findCommonPoint(const TyA& _a, const TyB& _b, const Vec3& _start)
+	{
+		const Vec3 inside = getInside(_b);
+
+		Vec3 pos = _start;
+
+		for (uint32_t ii = 0; ii < 3; ++ii)
+		{
+			pos = closestPoint(_a, pos);
+
+			if (overlap(_b, pos) )
+			{
+				return true;
+			}
+
+			pos = lerp(closestPoint(_b, pos), inside, 0.1f);
+		}
+
+		return false;
+	}
+
+	static bool isApart(const LineSegment& _a, const LineSegment& _b, const Vec3& _posA, const Vec3& _posB, float _radius)
+	{
+		return distanceSq(_posA, _posB) >
+			  square(_radius)*1.01f
+			+ (distanceSq(_a.pos, _a.end) + distanceSq(_b.pos, _b.end) )*1.0e-4f
+			;
+	}
+
+	static void closestPoints(const LineSegment& _a, const LineSegment& _b, Vec3& _outA, Vec3& _outB)
+	{
+		const Vec3  da = sub(_a.end, _a.pos);
+		const Vec3  db = sub(_b.end, _b.pos);
+		const float aa = dot(da, da);
+		const float bb = dot(db, db);
+		const float ab = dot(da, db);
+
+		float ta, tb;
+
+		if (aa*bb - square(ab) > 1.0e-6f*aa*bb)
+		{
+			closestPoint(_a, _b, ta, tb);
+			_outA = getPointAt(_a, ta);
+			_outB = getPointAt(_b, tb);
+			return;
+		}
+
+		const float invLenSq = divSafe(1.0f, aa);
+		const float t0 = clamp(dot(sub(_b.pos, _a.pos), da)*invLenSq, 0.0f, 1.0f);
+		const float t1 = clamp(dot(sub(_b.end, _a.pos), da)*invLenSq, 0.0f, 1.0f);
+
+		_outB = closestPoint(_b, getPointAt(_a, 0.5f*(t0 + t1) ) );
+		_outA = closestPoint(_a, _outB);
+	}
+
+	template<typename TyA, typename TyB>
+	static bool overlapAround(const TyA& _a, const TyB& _b)
+	{
+		Vec3 posA(InitNone);
+		Vec3 posB(InitNone);
+		closestPoints(getAxis(_a), getAxis(_b), posA, posB);
+
+		if (isApart(getAxis(_a), getAxis(_b), posA, posB, _a.radius + _b.radius) )
+		{
+			return false;
+		}
+
+		const Vec3 pos = lerp(posA, posB, divSafe(_a.radius, _a.radius + _b.radius) );
+
+		return findCommonPoint(_a, _b, pos)
+			|| overlapConvex(_a, _b, posA, posB)
+			;
+	}
+
+	static void closestPoints(const LineSegment& _line, const Aabb& _aabb, Vec3& _outLine, Vec3& _outAabb)
+	{
+		const Vec3 axis = sub(_line.end, _line.pos);
+
+		const auto derivative = [&](float _tt)
+		{
+			const Vec3 pos = mad(axis, _tt, _line.pos);
+			return dot(axis, sub(pos, closestPoint(_aabb, pos) ) );
+		};
+
+		float ta = 0.0f;
+		float tb = 1.0f;
+		float da = derivative(ta);
+		float db = derivative(tb);
+		float tt = 0.0f <= da ? 0.0f : 1.0f;
+
+		if (0.0f > da
+		&&  0.0f < db)
+		{
+			const Vec3 invAxis  = rcpSafe(axis);
+			const Vec3 crossMin = mul(sub(_aabb.min, _line.pos), invAxis);
+			const Vec3 crossMax = mul(sub(_aabb.max, _line.pos), invAxis);
+
+			const float crossing[] = { crossMin.x, crossMax.x, crossMin.y, crossMax.y, crossMin.z, crossMax.z };
+
+			for (const float tc : crossing)
+			{
+				if (ta < tc
+				&&  tb > tc)
+				{
+					const float dd = derivative(tc);
+
+					if (0.0f > dd)
+					{
+						ta = tc;
+						da = dd;
+					}
+					else
+					{
+						tb = tc;
+						db = dd;
+					}
+				}
+			}
+
+			tt = lerp(ta, tb, da/(da - db) );
+		}
+
+		_outLine = mad(axis, tt, _line.pos);
+		_outAabb = closestPoint(_aabb, _outLine);
+	}
+
+	template<typename Ty>
+	static bool overlapAround(const Aabb& _aabb, const Ty& _shape)
+	{
+		Vec3 pos(InitNone);
+		Vec3 posAabb(InitNone);
+		closestPoints(getAxis(_shape), _aabb, pos, posAabb);
+
+		if (isApart(getAxis(_shape), LineSegment{pos, pos}, posAabb, pos, _shape.radius) )
+		{
+			return false;
+		}
+
+		return findCommonPoint(_aabb, _shape, posAabb)
+			|| overlapConvex(_aabb, _shape, posAabb, pos)
+			;
+	}
+
+	struct LocalBox
+	{
+		LocalBox(const Obb& _obb)
+			: center(getRow(_obb, 3) )
+			, xx(getRow(_obb, 0) )
+			, yy(getRow(_obb, 1) )
+			, zz(getRow(_obb, 2) )
+		{
+			Vec3 extents = { length(xx), length(yy), length(zz) };
+
+			if (kNearZero >= min(extents.x, extents.y, extents.z) )
+			{
+				completeAxes(extents);
+			}
+			else
+			{
+				const Vec3 invLen = rcp(extents);
+				xx = mul(xx, invLen.x);
+				yy = mul(yy, invLen.y);
+				zz = mul(zz, invLen.z);
+			}
+
+			aabb = { neg(extents), extents };
+		}
+
+		BX_NO_INLINE void completeAxes(Vec3& _extents)
+		{
+			Vec3*  axis[]   = { &xx, &yy, &zz };
+			float* extent[] = { &_extents.x, &_extents.y, &_extents.z };
+
+			for (uint32_t ii = 0; ii < 3; ++ii)
+			{
+				if (kNearZero < *extent[ii])
+				{
+					*axis[ii] = mul(*axis[ii], 1.0f/ *extent[ii]);
+				}
+				else
+				{
+					*axis[ii]   = Vec3(0.0f);
+					*extent[ii] = 0.0f;
+				}
+			}
+
+			for (uint32_t ii = 0; ii < 3; ++ii)
+			{
+				if (0.0f != *extent[ii])
+				{
+					continue;
+				}
+
+				const Vec3 next = *axis[(ii + 1)%3];
+				const Vec3 prev = *axis[(ii + 2)%3];
+				const Vec3 side = cross(next, prev);
+
+				if (0.5f < dot(side, side) )
+				{
+					*axis[ii] = side;
+					continue;
+				}
+
+				const Vec3 other = 0.5f < dot(next, next) ? next : prev;
+
+				if (0.5f < dot(other, other) )
+				{
+					Vec3 ignored(InitNone);
+					calcTangentFrame(*axis[ii], ignored, other);
+				}
+				else
+				{
+					*axis[ii] = { 1.0f, 0.0f, 0.0f };
+				}
+			}
+		}
+
+		Vec3 dir(const Vec3& _dir) const
+		{
+			return { dot(_dir, xx), dot(_dir, yy), dot(_dir, zz) };
+		}
+
+		Vec3 pos(const Vec3& _pos) const
+		{
+			return dir(sub(_pos, center) );
+		}
+
+		Disk to(const Disk& _disk) const
+		{
+			return { pos(_disk.center), dir(_disk.normal), _disk.radius };
+		}
+
+		Triangle to(const Triangle& _triangle) const
+		{
+			return { pos(_triangle.v0), pos(_triangle.v1), pos(_triangle.v2) };
+		}
+
+		static void setRow(Obb& _outObb, uint32_t _row, const Vec3& _value)
+		{
+			float* row = &_outObb.mtx[_row*4];
+			row[0] = _value.x;
+			row[1] = _value.y;
+			row[2] = _value.z;
+			row[3] = 3 == _row ? 1.0f : 0.0f;
+		}
+
+		Obb to(const Obb& _obb) const
+		{
+			Obb result;
+			setRow(result, 0, dir(getRow(_obb, 0) ) );
+			setRow(result, 1, dir(getRow(_obb, 1) ) );
+			setRow(result, 2, dir(getRow(_obb, 2) ) );
+			setRow(result, 3, pos(getRow(_obb, 3) ) );
+			return result;
+		}
+
+		template<typename Ty>
+		Ty to(const Ty& _shape) const
+		{
+			return { pos(_shape.pos), pos(_shape.end), _shape.radius };
+		}
+
+		Vec3 center = InitNone;
+		Vec3 xx     = InitNone;
+		Vec3 yy     = InitNone;
+		Vec3 zz     = InitNone;
+		Aabb aabb;
+	};
+
+	template<typename Ty>
+	static bool overlapBox(const Obb& _obb, const Ty& _shape)
+	{
+		const LocalBox box(_obb);
+		return overlap(box.aabb, box.to(_shape) );
 	}
 
 	bool overlap(const Aabb& _aabb, const Vec3& _pos)
 	{
-		const Vec3 ac  = getCenter(_aabb);
-		const Vec3 ae  = getExtents(_aabb);
-		const Vec3 abc = abs(sub(ac, _pos) );
-
-		return abc.x <= ae.x
-			&& abc.y <= ae.y
-			&& abc.z <= ae.z
+		return _pos.x >= _aabb.min.x
+			&& _pos.y >= _aabb.min.y
+			&& _pos.z >= _aabb.min.z
+			&& _pos.x <= _aabb.max.x
+			&& _pos.y <= _aabb.max.y
+			&& _pos.z <= _aabb.max.z
 			;
 	}
 
@@ -1303,56 +1858,72 @@ namespace bx
 		return abs(dist) <= radius;
 	}
 
-	static constexpr Vec3 kAxis[] =
-	{
-		{ 1.0f, 0.0f, 0.0f },
-		{ 0.0f, 1.0f, 0.0f },
-		{ 0.0f, 0.0f, 1.0f },
-	};
-
 	bool overlap(const Aabb& _aabb, const Triangle& _triangle)
 	{
-		Aabb triAabb;
-		toAabb(triAabb, _triangle);
+		// Reference(s):
+		//
+		// - Real-Time Collision Detection, Christer Ericson, 5.2.9 Testing AABB Against Triangle
 
-		if (!overlap(_aabb, triAabb) )
-		{
-			return false;
-		}
+		const Vec3 center  = getCenter(_aabb);
+		const Vec3 extents = getExtents(_aabb);
 
-		Plane plane(InitNone);
-		calcPlane(plane, _triangle);
-
-		if (!overlap(_aabb, plane) )
-		{
-			return false;
-		}
-
-		const Vec3 center = getCenter(_aabb);
 		const Vec3 v0 = sub(_triangle.v0, center);
 		const Vec3 v1 = sub(_triangle.v1, center);
 		const Vec3 v2 = sub(_triangle.v2, center);
 
-		const Vec3 edge[] =
+		const Vec3 vmin = min(v0, v1, v2);
+		const Vec3 vmax = max(v0, v1, v2);
+
+		if (vmin.x >  extents.x
+		||  vmin.y >  extents.y
+		||  vmin.z >  extents.z
+		||  vmax.x < -extents.x
+		||  vmax.y < -extents.y
+		||  vmax.z < -extents.z)
 		{
-			sub(v1, v0),
-			sub(v2, v1),
-			sub(v0, v2),
-		};
+			return false;
+		}
+
+		const Vec3 edge[] = { sub(v1, v0), sub(v2, v1), sub(v0, v2) };
+
+		const Vec3  normal = cross(edge[0], edge[1]);
+		const float radius = dot(abs(normal), extents);
+		const float d0     = dot(normal, v0);
+		const float d1     = dot(normal, v1);
+		const float d2     = dot(normal, v2);
+
+		if (min(d0, d1, d2) >  radius
+		||  max(d0, d1, d2) < -radius)
+		{
+			return false;
+		}
+
+		const Vec3 on[]  = { v0, v1, v2 };
+		const Vec3 off[] = { v2, v0, v1 };
 
 		for (uint32_t ii = 0; ii < 3; ++ii)
 		{
-			for (uint32_t jj = 0; jj < 3; ++jj)
+			const Vec3 ee = edge[ii];
+			const Vec3 ae = abs(ee);
+			const Vec3 pa = on[ii];
+			const Vec3 pb = off[ii];
+
+			const float xa = pa.z*ee.y - pa.y*ee.z;
+			const float xb = pb.z*ee.y - pb.y*ee.z;
+			const float ya = pa.x*ee.z - pa.z*ee.x;
+			const float yb = pb.x*ee.z - pb.z*ee.x;
+			const float za = pa.y*ee.x - pa.x*ee.y;
+			const float zb = pb.y*ee.x - pb.x*ee.y;
+
+			const float rx = extents.y*ae.z + extents.z*ae.y;
+			const float ry = extents.x*ae.z + extents.z*ae.x;
+			const float rz = extents.x*ae.y + extents.y*ae.x;
+
+			if (max(min(xa, xb), -max(xa, xb) ) > rx
+			||  max(min(ya, yb), -max(ya, yb) ) > ry
+			||  max(min(za, zb), -max(za, zb) ) > rz)
 			{
-				const Vec3 axis = cross(kAxis[ii], edge[jj]);
-
-				const Interval aabbR = projectToAxis(axis, _aabb);
-				const Interval triR  = projectToAxis(axis, _triangle);
-
-				if (!overlap(aabbR, triR) )
-				{
-					return false;
-				}
+				return false;
 			}
 		}
 
@@ -1361,20 +1932,23 @@ namespace bx
 
 	bool overlap(const Aabb& _aabb, const Capsule& _capsule)
 	{
-		const Vec3 pos = closestPoint(LineSegment{_capsule.pos, _capsule.end}, getCenter(_aabb) );
-		return overlap(_aabb, Sphere{pos, _capsule.radius});
+		Vec3 pos(InitNone);
+		Vec3 posAabb(InitNone);
+		closestPoints(getAxis(_capsule), _aabb, pos, posAabb);
+
+		return distanceSq(pos, posAabb) <= square(_capsule.radius);
 	}
 
 	bool overlap(const Aabb& _aabb, const Cone& _cone)
 	{
-		float tt;
-		const Vec3 pos = closestPoint(LineSegment{_cone.pos, _cone.end}, getCenter(_aabb), tt);
-		return overlap(_aabb, Sphere{pos, lerp(_cone.radius, 0.0f, tt)});
+		return overlapAround(_aabb, _cone);
 	}
 
 	bool overlap(const Aabb& _aabb, const Disk& _disk)
 	{
-		if (!overlap(_aabb, Sphere{_disk.center, _disk.radius}) )
+		const Vec3 pos = closestPoint(_aabb, _disk.center);
+
+		if (distanceSq(_disk.center, pos) > square(_disk.radius) )
 		{
 			return false;
 		}
@@ -1382,85 +1956,71 @@ namespace bx
 		Plane plane(InitNone);
 		calcPlane(plane, _disk.normal, _disk.center);
 
-		return overlap(_aabb, plane);
-	}
-
-	static void calcObbVertices(
-		  Vec3* _outVertices
-		, const Vec3& _axisX
-		, const Vec3& _axisY
-		, const Vec3& _axisZ
-		, const Vec3& _pos
-		, const Vec3& _scale
-		)
-	{
-		const Vec3 ax = mul(_axisX, _scale.x);
-		const Vec3 ay = mul(_axisY, _scale.y);
-		const Vec3 az = mul(_axisZ, _scale.z);
-
-		const Vec3 ppx = add(_pos, ax);
-		const Vec3 pmx = sub(_pos, ax);
-		const Vec3 ypz = add(ay, az);
-		const Vec3 ymz = sub(ay, az);
-
-		_outVertices[0] = sub(pmx, ymz);
-		_outVertices[1] = sub(ppx, ymz);
-		_outVertices[2] = add(ppx, ymz);
-		_outVertices[3] = add(pmx, ymz);
-		_outVertices[4] = sub(pmx, ypz);
-		_outVertices[5] = sub(ppx, ypz);
-		_outVertices[6] = add(ppx, ypz);
-		_outVertices[7] = add(pmx, ypz);
-	}
-
-	static bool overlaps(const Vec3& _axis, const Vec3* _vertsA, const Vec3* _vertsB)
-	{
-		Interval ia = projectToAxis(_axis, _vertsA, 8);
-		Interval ib = projectToAxis(_axis, _vertsB, 8);
-
-		return overlap(ia, ib);
-	}
-
-	static bool overlap(const Srt& _srtA, const Srt& _srtB)
-	{
-		const Vec3 ax = toXAxis(_srtA.rotation);
-		const Vec3 ay = toYAxis(_srtA.rotation);
-		const Vec3 az = toZAxis(_srtA.rotation);
-
-		const Vec3 bx = toXAxis(_srtB.rotation);
-		const Vec3 by = toYAxis(_srtB.rotation);
-		const Vec3 bz = toZAxis(_srtB.rotation);
-
-		Vec3 vertsA[8] = { InitNone, InitNone, InitNone, InitNone, InitNone, InitNone, InitNone, InitNone };
-		calcObbVertices(vertsA, ax, ay, az, InitZero, _srtA.scale);
-
-		Vec3 vertsB[8] = { InitNone, InitNone, InitNone, InitNone, InitNone, InitNone, InitNone, InitNone };
-		calcObbVertices(vertsB, bx, by, bz, sub(_srtB.translation, _srtA.translation), _srtB.scale);
-
-		return overlaps(ax,            vertsA, vertsB)
-			&& overlaps(ay,            vertsA, vertsB)
-			&& overlaps(az,            vertsA, vertsB)
-			&& overlaps(bx,            vertsA, vertsB)
-			&& overlaps(by,            vertsA, vertsB)
-			&& overlaps(bz,            vertsA, vertsB)
-			&& overlaps(cross(ax, bx), vertsA, vertsB)
-			&& overlaps(cross(ax, by), vertsA, vertsB)
-			&& overlaps(cross(ax, bz), vertsA, vertsB)
-			&& overlaps(cross(ay, bx), vertsA, vertsB)
-			&& overlaps(cross(ay, by), vertsA, vertsB)
-			&& overlaps(cross(ay, bz), vertsA, vertsB)
-			&& overlaps(cross(az, bx), vertsA, vertsB)
-			&& overlaps(cross(az, by), vertsA, vertsB)
-			&& overlaps(cross(az, bz), vertsA, vertsB)
+		return overlap(_aabb, plane)
+			&& (findCommonPoint(_disk, _aabb, pos)
+			||  overlapConvex(_aabb, _disk, pos, _disk.center) )
 			;
 	}
 
 	bool overlap(const Aabb& _aabb, const Obb& _obb)
 	{
-		const Srt srtA = toSrt(_aabb);
-		const Srt srtB = toSrt(_obb.mtx);
+		// Reference(s):
+		//
+		// - Real-Time Collision Detection, Christer Ericson, 4.4.1 OBB-OBB Intersection
 
-		return overlap(srtA, srtB);
+		const Vec3 extents = getExtents(_aabb);
+		const Vec3 pos     = sub(getRow(_obb, 3), getCenter(_aabb) );
+		const Vec3 axis[]  = { getRow(_obb, 0), getRow(_obb, 1), getRow(_obb, 2) };
+		const Vec3 abs0    = abs(axis[0]);
+		const Vec3 abs1    = abs(axis[1]);
+		const Vec3 abs2    = abs(axis[2]);
+		const Vec3 apart   = abs(pos);
+
+		if (apart.x > extents.x + abs0.x + abs1.x + abs2.x
+		||  apart.y > extents.y + abs0.y + abs1.y + abs2.y
+		||  apart.z > extents.z + abs0.z + abs1.z + abs2.z)
+		{
+			return false;
+		}
+
+		const Vec3 lenSq = { dot(axis[0], axis[0]), dot(axis[1], axis[1]), dot(axis[2], axis[2]) };
+
+		if (kFloatSmallest >= min(lenSq.x, lenSq.y, lenSq.z) )
+		{
+			for (uint32_t ii = 0; ii < 3; ++ii)
+			{
+				const Vec3 side = cross(axis[ii], axis[(ii + 1)%3]);
+
+				if (abs(dot(pos, side) ) > dot(extents, abs(side) ) + abs(dot(axis[(ii + 2)%3], side) ) )
+				{
+					return false;
+				}
+			}
+		}
+
+		if (abs(dot(pos, axis[0]) ) > dot(extents, abs0) + lenSq.x
+		||  abs(dot(pos, axis[1]) ) > dot(extents, abs1) + lenSq.y
+		||  abs(dot(pos, axis[2]) ) > dot(extents, abs2) + lenSq.z)
+		{
+			return false;
+		}
+
+		for (uint32_t ii = 0; ii < 3; ++ii)
+		{
+			const Vec3 a0 = axis[ii];
+			const Vec3 a1 = axis[(ii + 1)%3];
+			const Vec3 a2 = axis[(ii + 2)%3];
+			const Vec3 ab = abs(a0);
+
+			if (abs(pos.z*a0.y - pos.y*a0.z) > extents.y*ab.z + extents.z*ab.y + abs(a1.z*a0.y - a1.y*a0.z) + abs(a2.z*a0.y - a2.y*a0.z)
+			||  abs(pos.x*a0.z - pos.z*a0.x) > extents.x*ab.z + extents.z*ab.x + abs(a1.x*a0.z - a1.z*a0.x) + abs(a2.x*a0.z - a2.z*a0.x)
+			||  abs(pos.y*a0.x - pos.x*a0.y) > extents.x*ab.y + extents.y*ab.x + abs(a1.y*a0.x - a1.x*a0.y) + abs(a2.y*a0.x - a2.x*a0.y) )
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	bool overlap(const Capsule& _capsule, const Vec3& _pos)
@@ -1479,7 +2039,10 @@ namespace bx
 		float ta, tb;
 		if (!intersect(ta, tb, {_capsuleA.pos, _capsuleA.end}, {_capsuleB.pos, _capsuleB.end}) )
 		{
-			return false;
+			return isNearZero(sub(_capsuleA.end, _capsuleA.pos) )
+				? overlap(_capsuleB, Sphere{_capsuleA.pos, _capsuleA.radius})
+				: overlap(_capsuleA, Sphere{_capsuleB.pos, _capsuleB.radius})
+				;
 		}
 
 		if (0.0f <= ta
@@ -1523,114 +2086,85 @@ namespace bx
 
 	bool overlap(const Cone& _cone, const Vec3& _pos)
 	{
-		float tt;
-		const Vec3 pos = closestPoint(LineSegment{_cone.pos, _cone.end}, _pos, tt);
-		return overlap(Disk{pos, normalize(sub(_cone.end, _cone.pos) ), lerp(_cone.radius, 0.0f, tt)}, _pos);
+		const Vec3  axis  = sub(_cone.end, _cone.pos);
+		const Vec3  pos   = sub(_pos, _cone.pos);
+		const float lenSq = dot(axis, axis);
+		const float along = dot(axis, pos);
+
+		if (0.0f  > along
+		||  lenSq < along)
+		{
+			return false;
+		}
+
+		const float tt = divSafe(along, lenSq);
+		return distanceSq(pos, mul(axis, tt) ) <= square(lerp(_cone.radius, 0.0f, tt) );
 	}
 
 	bool overlap(const Cone& _cone, const Cylinder& _cylinder)
 	{
-		float ta, tb;
-		if (!intersect(ta, tb, {_cone.pos, _cone.end}, {_cylinder.pos, _cylinder.end}) )
-		{
-			return false;
-		}
-
-		ta = clamp(ta, 0.0f, 1.0f);
-		tb = clamp(tb, 0.0f, 1.0f);
-
-		const Vec3 coneAxis = sub(_cone.end, _cone.pos);
-		const Vec3 cylAxis  = sub(_cylinder.end, _cylinder.pos);
-		const Vec3 pa = mad(coneAxis, ta, _cone.pos);
-		const Vec3 pb = mad(cylAxis,  tb, _cylinder.pos);
-
-		const float dist = distance(pa, pb);
-		return dist <= lerp(_cone.radius, 0.0f, ta) + _cylinder.radius;
+		return overlapAround(_cone, _cylinder);
 	}
 
 	bool overlap(const Cone& _cone, const Capsule& _capsule)
 	{
-		float ta, tb;
-		if (!intersect(ta, tb, {_cone.pos, _cone.end}, {_capsule.pos, _capsule.end}) )
-		{
-			return false;
-		}
-
-		ta = clamp(ta, 0.0f, 1.0f);
-		tb = clamp(tb, 0.0f, 1.0f);
-
-		const Vec3 coneAxis = sub(_cone.end, _cone.pos);
-		const Vec3 capAxis  = sub(_capsule.end, _capsule.pos);
-		const Vec3 pa = mad(coneAxis, ta, _cone.pos);
-		const Vec3 pb = mad(capAxis,  tb, _capsule.pos);
-
-		const float dist = distance(pa, pb);
-		return dist <= lerp(_cone.radius, 0.0f, ta) + _capsule.radius;
+		return overlapAround(_cone, _capsule);
 	}
 
 	bool overlap(const Cone& _coneA, const Cone& _coneB)
 	{
-		float ta, tb;
-		if (!intersect(ta, tb, {_coneA.pos, _coneA.end}, {_coneB.pos, _coneB.end}) )
-		{
-			return false;
-		}
-
-		ta = clamp(ta, 0.0f, 1.0f);
-		tb = clamp(tb, 0.0f, 1.0f);
-
-		const Vec3 axisA = sub(_coneA.end, _coneA.pos);
-		const Vec3 axisB = sub(_coneB.end, _coneB.pos);
-		const Vec3 pa = mad(axisA, ta, _coneA.pos);
-		const Vec3 pb = mad(axisB, tb, _coneB.pos);
-
-		const float dist = distance(pa, pb);
-		return dist <= lerp(_coneA.radius, 0.0f, ta) + lerp(_coneB.radius, 0.0f, tb);
+		return overlapAround(_coneA, _coneB);
 	}
 
 	bool overlap(const Cone& _cone, const Disk& _disk)
 	{
-		float tt;
-		const Vec3 pos = closestPoint(LineSegment{_cone.pos, _cone.end}, _disk.center, tt);
-		const float coneRadius = lerp(_cone.radius, 0.0f, tt);
-		return overlap(Disk{pos, normalize(sub(_cone.end, _cone.pos) ), coneRadius}, _disk);
+		Plane plane(InitNone);
+		calcPlane(plane, _disk.normal, _disk.center);
+
+		const Vec3 pos = closestPoint(getAxis(_cone), _disk.center);
+
+		return overlap(plane, _cone)
+			&& (findCommonPoint(_disk, _cone, pos)
+			||  overlapConvex(_cone, _disk, pos, _disk.center) )
+			;
 	}
 
 	bool overlap(const Cone& _cone, const Obb& _obb)
 	{
-		const Srt srt = toSrt(_obb.mtx);
-
-		Aabb aabb;
-		toAabb(aabb, srt.scale);
-
-		const Quaternion invRotation = conjugate(srt.rotation);
-
-		const Cone cone =
-		{
-			mul(sub(_cone.pos, srt.translation), invRotation),
-			mul(sub(_cone.end, srt.translation), invRotation),
-			_cone.radius,
-		};
-
-		return overlap(aabb, cone);
+		return overlapBox(_obb, _cone);
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Vec3& _pos)
 	{
-		const Vec3 pos = closestPoint(LineSegment{_cylinder.pos, _cylinder.end}, _pos);
-		return overlap(Disk{pos, normalize(sub(_cylinder.end, _cylinder.pos) ), _cylinder.radius}, _pos);
+		const Vec3  axis  = sub(_cylinder.end, _cylinder.pos);
+		const Vec3  pos   = sub(_pos, _cylinder.pos);
+		const float lenSq = dot(axis, axis);
+		const float along = dot(axis, pos);
+
+		if (0.0f  > along
+		||  lenSq < along)
+		{
+			return false;
+		}
+
+		return distanceSq(pos, mul(axis, divSafe(along, lenSq) ) ) <= square(_cylinder.radius);
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Sphere& _sphere)
 	{
-		const Vec3 pos = closestPoint(LineSegment{_cylinder.pos, _cylinder.end}, _sphere.center);
-		return overlap(Disk{pos, normalize(sub(_cylinder.end, _cylinder.pos) ), _cylinder.radius}, _sphere);
+		const Vec3  axis   = sub(_cylinder.end, _cylinder.pos);
+		const Vec3  pos    = sub(_sphere.center, _cylinder.pos);
+		const float lenSq  = dot(axis, axis);
+		const float tt     = divSafe(dot(axis, pos), lenSq);
+		const float past   = tt - clamp(tt, 0.0f, 1.0f);
+		const Vec3  radial = nms(axis, tt, pos);
+
+		return square(past)*lenSq + square(max(length(radial) - _cylinder.radius, 0.0f) ) <= square(_sphere.radius);
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Aabb& _aabb)
 	{
-		const Vec3 pos = closestPoint(LineSegment{_cylinder.pos, _cylinder.end}, getCenter(_aabb) );
-		return overlap(Disk{pos, normalize(sub(_cylinder.end, _cylinder.pos) ), _cylinder.radius}, _aabb);
+		return overlapAround(_aabb, _cylinder);
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Plane& _plane)
@@ -1654,67 +2188,30 @@ namespace bx
 
 	bool overlap(const Cylinder& _cylinderA, const Cylinder& _cylinderB)
 	{
-		float ta, tb;
-		if (!intersect(ta, tb, {_cylinderA.pos, _cylinderA.end}, {_cylinderB.pos, _cylinderB.end}) )
-		{
-			return false;
-		}
-
-		ta = clamp(ta, 0.0f, 1.0f);
-		tb = clamp(tb, 0.0f, 1.0f);
-
-		const Vec3 axisA = sub(_cylinderA.end, _cylinderA.pos);
-		const Vec3 axisB = sub(_cylinderB.end, _cylinderB.pos);
-		const Vec3 pa = mad(axisA, ta, _cylinderA.pos);
-		const Vec3 pb = mad(axisB, tb, _cylinderB.pos);
-
-		const float dist = distance(pa, pb);
-		return dist <= _cylinderA.radius + _cylinderB.radius;
+		return overlapAround(_cylinderA, _cylinderB);
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Capsule& _capsule)
 	{
-		float ta, tb;
-		if (!intersect(ta, tb, {_cylinder.pos, _cylinder.end}, {_capsule.pos, _capsule.end}) )
-		{
-			return false;
-		}
-
-		ta = clamp(ta, 0.0f, 1.0f);
-		tb = clamp(tb, 0.0f, 1.0f);
-
-		const Vec3 cylAxis = sub(_cylinder.end, _cylinder.pos);
-		const Vec3 capAxis = sub(_capsule.end, _capsule.pos);
-		const Vec3 pa = mad(cylAxis, ta, _cylinder.pos);
-		const Vec3 pb = mad(capAxis, tb, _capsule.pos);
-
-		const float dist = distance(pa, pb);
-		return dist <= _cylinder.radius + _capsule.radius;
+		return overlapAround(_cylinder, _capsule);
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Disk& _disk)
 	{
-		const Vec3 pos = closestPoint(LineSegment{_cylinder.pos, _cylinder.end}, _disk.center);
-		return overlap(Disk{pos, normalize(sub(_cylinder.end, _cylinder.pos) ), _cylinder.radius}, _disk);
+		Plane plane(InitNone);
+		calcPlane(plane, _disk.normal, _disk.center);
+
+		const Vec3 pos = closestPoint(getAxis(_cylinder), _disk.center);
+
+		return overlap(plane, _cylinder)
+			&& (findCommonPoint(_disk, _cylinder, pos)
+			||  overlapConvex(_cylinder, _disk, pos, _disk.center) )
+			;
 	}
 
 	bool overlap(const Cylinder& _cylinder, const Obb& _obb)
 	{
-		const Srt srt = toSrt(_obb.mtx);
-
-		Aabb aabb;
-		toAabb(aabb, srt.scale);
-
-		const Quaternion invRotation = conjugate(srt.rotation);
-
-		const Cylinder cylinder =
-		{
-			mul(sub(_cylinder.pos, srt.translation), invRotation),
-			mul(sub(_cylinder.end, srt.translation), invRotation),
-			_cylinder.radius,
-		};
-
-		return overlap(cylinder, aabb);
+		return overlapBox(_obb, _cylinder);
 	}
 
 	bool overlap(const Disk& _disk, const Vec3& _pos)
@@ -1732,20 +2229,17 @@ namespace bx
 
 	bool overlap(const Disk& _disk, const Plane& _plane)
 	{
-		Plane plane(InitNone);
-		calcPlane(plane, _disk.normal, _disk.center);
+		const float cosA   = dot(_disk.normal, _plane.normal);
+		const float extent = _disk.radius * sqrtSafe(1.0f - square(cosA) );
 
-		if (!overlap(plane, _plane) )
-		{
-			return false;
-		}
-
-		return overlap(_plane, Sphere{_disk.center, _disk.radius});
+		return abs(distance(_plane, _disk.center) ) <= extent;
 	}
 
 	bool overlap(const Disk& _disk, const Capsule& _capsule)
 	{
-		if (!overlap(_capsule, Sphere{_disk.center, _disk.radius}) )
+		const Vec3 pos = closestPoint(getAxis(_capsule), _disk.center);
+
+		if (distanceSq(pos, _disk.center) > square(_disk.radius + _capsule.radius) )
 		{
 			return false;
 		}
@@ -1753,108 +2247,91 @@ namespace bx
 		Plane plane(InitNone);
 		calcPlane(plane, _disk.normal, _disk.center);
 
-		return overlap(_capsule, plane);
+		return overlap(_capsule, plane)
+			&& (findCommonPoint(_disk, _capsule, pos)
+			||  overlapConvex(_disk, _capsule, _disk.center, pos) )
+			;
 	}
 
 	bool overlap(const Disk& _diskA, const Disk& _diskB)
 	{
-		Plane planeA(InitNone);
-		calcPlane(planeA, _diskA.normal, _diskA.center);
+		const Vec3  dir    = sub(_diskB.center, _diskA.center);
+		const float radius = _diskA.radius + _diskB.radius;
+		const float distSq = dot(dir, dir);
 
-		Plane planeB(InitNone);
-		calcPlane(planeB, _diskB);
-
-		Line line;
-
-		if (!intersect(line, planeA, planeB) )
+		if (distSq > square(radius) )
 		{
 			return false;
 		}
 
-		const Vec3 pa = closestPoint(line, _diskA.center);
-		const Vec3 pb = closestPoint(line, _diskB.center);
+		const Vec3  line   = cross(_diskA.normal, _diskB.normal);
+		const float lineSq = dot(line, line);
+		const float dist   = dot(_diskB.normal, dir);
 
-		const float lenA = distance(pa, _diskA.center);
-		const float lenB = distance(pb, _diskB.center);
+		if (1.0e-10f >= lineSq)
+		{
+			return abs(dist) <= radius*1.0e-5f;
+		}
 
-		return sqrt(square(_diskA.radius) - square(lenA) )
-			+  sqrt(square(_diskB.radius) - square(lenB) )
-			>= distance(pa, pb)
+		const float invLineSq = 1.0f/lineSq;
+		const float along     = dot(dir, line)*invLineSq;
+		const Vec3  nearA     = mul(cross(line, _diskA.normal), dist*invLineSq);
+		const Vec3  nearB     = sub(mad(line, along, nearA), dir);
+		const float la        = square(_diskA.radius) - dot(nearA, nearA);
+		const float lb        = square(_diskB.radius) - dot(nearB, nearB);
+
+		return 0.0f <= la
+			&& 0.0f <= lb
+			&& abs(along)*sqrt(lineSq) <= sqrt(la) + sqrt(lb)
 			;
 	}
 
 	bool overlap(const Disk& _disk, const Obb& _obb)
 	{
-		if (!overlap(_obb, Sphere{_disk.center, _disk.radius}) )
-		{
-			return false;
-		}
-
-		Plane plane(InitNone);
-		calcPlane(plane, _disk.normal, _disk.center);
-
-		return overlap(_obb, plane);
+		return overlapBox(_obb, _disk);
 	}
 
 	bool overlap(const Obb& _obb, const Vec3& _pos)
 	{
-		const float* mtx = _obb.mtx;
-
-		const Vec3 center = { mtx[12], mtx[13], mtx[14] };
+		const Vec3 center = getRow(_obb, 3);
 		const Vec3 d = sub(_pos, center);
 
-		const Vec3 ax = { mtx[ 0], mtx[ 1], mtx[ 2] };
-		const Vec3 ay = { mtx[ 4], mtx[ 5], mtx[ 6] };
-		const Vec3 az = { mtx[ 8], mtx[ 9], mtx[10] };
+		const Vec3 ax = getRow(_obb, 0);
+		const Vec3 ay = getRow(_obb, 1);
+		const Vec3 az = getRow(_obb, 2);
 
-		return abs(dot(d, ax) ) <= dot(ax, ax)
-			&& abs(dot(d, ay) ) <= dot(ay, ay)
-			&& abs(dot(d, az) ) <= dot(az, az)
+		const Vec3 lenSq = { dot(ax, ax), dot(ay, ay), dot(az, az) };
+
+		if (kFloatSmallest >= min(lenSq.x, lenSq.y, lenSq.z) )
+		{
+			return isNearZero(distance(_pos, closestPoint(_obb, _pos) ) );
+		}
+
+		return abs(dot(d, ax) ) <= lenSq.x
+			&& abs(dot(d, ay) ) <= lenSq.y
+			&& abs(dot(d, az) ) <= lenSq.z
 			;
 	}
 
 	bool overlap(const Obb& _obb, const Plane& _plane)
 	{
-		const Srt srt = toSrt(_obb.mtx);
+		const float radius = 0.0f
+			+ abs(dot(_plane.normal, getRow(_obb, 0) ) )
+			+ abs(dot(_plane.normal, getRow(_obb, 1) ) )
+			+ abs(dot(_plane.normal, getRow(_obb, 2) ) )
+			;
 
-		const Vec3 axis =
-		{
-			projectToAxis(_plane.normal, mul(Vec3{1.0f, 0.0f, 0.0f}, srt.rotation) ),
-			projectToAxis(_plane.normal, mul(Vec3{0.0f, 1.0f, 0.0f}, srt.rotation) ),
-			projectToAxis(_plane.normal, mul(Vec3{0.0f, 0.0f, 1.0f}, srt.rotation) ),
-		};
-
-		const float dist   = abs(distance(_plane, srt.translation) );
-		const float radius = dot(srt.scale, abs(axis) );
-
-		return dist <= radius;
+		return abs(distance(_plane, getRow(_obb, 3) ) ) <= radius;
 	}
 
 	bool overlap(const Obb& _obb, const Capsule& _capsule)
 	{
-		const Srt srt = toSrt(_obb.mtx);
-
-		Aabb aabb;
-		toAabb(aabb, srt.scale);
-
-		const Quaternion invRotation = conjugate(srt.rotation);
-
-		const Capsule capsule =
-		{
-			mul(sub(_capsule.pos, srt.translation), invRotation),
-			mul(sub(_capsule.end, srt.translation), invRotation),
-			_capsule.radius,
-		};
-
-		return overlap(aabb, capsule);
+		return overlapBox(_obb, _capsule);
 	}
 
 	bool overlap(const Obb& _obbA, const Obb& _obbB)
 	{
-		const Srt srtA = toSrt(_obbA.mtx);
-		const Srt srtB = toSrt(_obbB.mtx);
-
-		return overlap(srtA, srtB);
+		return overlapBox(_obbA, _obbB);
 	}
 
 	bool overlap(const Plane& _plane, const LineSegment& _line)
@@ -1872,28 +2349,24 @@ namespace bx
 		const Vec3  dir = cross(_planeA.normal, _planeB.normal);
 		const float len = length(dir);
 
-		return !isNearZero(len);
+		if (!isNearZero(len) )
+		{
+			return true;
+		}
+
+		return isNearZero(distance(_planeA, mul(_planeB.normal, -_planeB.dist) ) );
 	}
 
 	bool overlap(const Plane& _plane, const Cone& _cone)
 	{
-		const Vec3 axis = sub(_cone.pos, _cone.end);
-		const float len = length(axis);
-		const Vec3 dir  = normalize(axis);
+		const Vec3  axis   = normalize(sub(_cone.end, _cone.pos) );
+		const float extent = _cone.radius * sqrtSafe(1.0f - square(dot(axis, _plane.normal) ) );
+		const float base   = distance(_plane, _cone.pos);
+		const float tip    = distance(_plane, _cone.end);
 
-		const Vec3 v1 = cross(_plane.normal, dir);
-		const Vec3 v2 = cross(v1, dir);
-
-		const float bb = len;
-		const float aa = _cone.radius;
-		const float cc = sqrt(square(aa) + square(bb) );
-
-		const Vec3 pos = add(add(_cone.end
-			, mul(dir, len * bb/cc) )
-			, mul(v2,  len * aa/cc)
-			);
-
-		return overlap(_plane, LineSegment{pos, _cone.end});
+		return 0.0f >= min(base - extent, tip)
+			&& 0.0f <= max(base + extent, tip)
+			;
 	}
 
 	bool overlap(const Sphere& _sphere, const Vec3& _pos)
@@ -1923,22 +2396,7 @@ namespace bx
 
 	bool overlap(const Sphere& _sphere, const Triangle& _triangle)
 	{
-		Plane plane(InitNone);
-		calcPlane(plane, _triangle);
-
-		if (!overlap(_sphere, plane) )
-		{
-			return false;
-		}
-
-		const Vec3 pos = closestPoint(plane, _sphere.center);
-		const Vec3 uvw = barycentric(_triangle, pos);
-		const float nr = -_sphere.radius;
-
-		return uvw.x >= nr
-			&& uvw.y >= nr
-			&& uvw.z >= nr
-			;
+		return overlap(_sphere, closestPoint(_triangle, _sphere.center) );
 	}
 
 	bool overlap(const Sphere& _sphere, const Capsule& _capsule)
@@ -1949,22 +2407,46 @@ namespace bx
 
 	bool overlap(const Sphere& _sphere, const Cone& _cone)
 	{
-		float tt;
-		const Vec3 pos = closestPoint(LineSegment{_cone.pos, _cone.end}, _sphere.center, tt);
-		return overlap(_sphere, Sphere{pos, lerp(_cone.radius, 0.0f, tt)});
-	}
+		const Vec3  axis  = sub(_cone.end, _cone.pos);
+		const Vec3  pos   = sub(_sphere.center, _cone.pos);
+		const float lenSq = dot(axis, axis);
+		const float len   = sqrt(lenSq);
+		const float tt    = divSafe(dot(axis, pos), lenSq);
 
-	bool overlap(const Sphere& _sphere, const Disk& _disk)
-	{
-		if (!overlap(_sphere, Sphere{_disk.center, _disk.radius}) )
+		const float along    = tt*len;
+		const float away     = length(nms(axis, tt, pos) );
+		const float radiusSq = square(_sphere.radius);
+
+		if (square(along) + square(max(away - _cone.radius, 0.0f) ) <= radiusSq)
+		{
+			return true;
+		}
+
+		if (0.0f > along)
 		{
 			return false;
 		}
 
-		Plane plane(InitNone);
-		calcPlane(plane, _disk.normal, _disk.center);
+		const float side = along*_cone.radius + (away - _cone.radius)*len;
 
-		return overlap(_sphere, plane);
+		if (0.0f >= side)
+		{
+			return true;
+		}
+
+		const float sideSq = lenSq + square(_cone.radius);
+		const float ts     = clamp(divSafe(along*len - (away - _cone.radius)*_cone.radius, sideSq), 0.0f, 1.0f);
+
+		return square(along - ts*len) + square(away - _cone.radius*(1.0f - ts) ) <= radiusSq;
+	}
+
+	bool overlap(const Sphere& _sphere, const Disk& _disk)
+	{
+		const Vec3  pos    = sub(_sphere.center, _disk.center);
+		const float along  = dot(_disk.normal, pos);
+		const Vec3  radial = nms(_disk.normal, along, pos);
+
+		return square(along) + square(max(length(radial) - _disk.radius, 0.0f) ) <= square(_sphere.radius);
 	}
 
 	bool overlap(const Sphere& _sphere, const Obb& _obb)
@@ -1975,6 +2457,14 @@ namespace bx
 
 	bool overlap(const Triangle& _triangle, const Vec3& _pos)
 	{
+		Plane plane(InitNone);
+		calcPlane(plane, _triangle);
+
+		if (!isNearZero(distance(plane, _pos) ) )
+		{
+			return false;
+		}
+
 		const Vec3 uvw = barycentric(_triangle, _pos);
 
 		return uvw.x >= 0.0f
@@ -1992,218 +2482,230 @@ namespace bx
 		const float minDist = min(dist0, dist1, dist2);
 		const float maxDist = max(dist0, dist1, dist2);
 
-		return 0.0f > minDist
-			&& 0.0f < maxDist
+		return 0.0f >= minDist
+			&& 0.0f <= maxDist
 			;
 	}
 
-	inline bool overlap(const Triangle& _triangleA, const Triangle& _triangleB, const Vec3& _axis)
+	static LineSegment getLongestEdge(const Triangle& _triangle)
 	{
-		const Interval ia = projectToAxis(_axis, _triangleA);
-		const Interval ib = projectToAxis(_axis, _triangleB);
-		return overlap(ia, ib);
+		const float d01 = distanceSq(_triangle.v0, _triangle.v1);
+		const float d12 = distanceSq(_triangle.v1, _triangle.v2);
+		const float d20 = distanceSq(_triangle.v2, _triangle.v0);
+
+		return d01 >= max(d12, d20)
+			? LineSegment{ _triangle.v0, _triangle.v1 }
+			: d12 >= d20
+			? LineSegment{ _triangle.v1, _triangle.v2 }
+			: LineSegment{ _triangle.v2, _triangle.v0 }
+			;
+	}
+
+	static bool overlapLines(const Triangle& _triangleA, const Triangle& _triangleB)
+	{
+		return isNearZero(distanceSq(getLongestEdge(_triangleA), getLongestEdge(_triangleB) ) );
 	}
 
 	bool overlap(const Triangle& _triangleA, const Triangle& _triangleB)
 	{
-		const Vec3 baA = sub(_triangleA.v1, _triangleA.v0);
-		const Vec3 cbA = sub(_triangleA.v2, _triangleA.v1);
-		const Vec3 acA = sub(_triangleA.v0, _triangleA.v2);
+		const Vec3 va[] = { Vec3(0.0f), sub(_triangleA.v1, _triangleA.v0), sub(_triangleA.v2, _triangleA.v0) };
+		const Vec3 vb[] = { sub(_triangleB.v0, _triangleA.v0), sub(_triangleB.v1, _triangleA.v0), sub(_triangleB.v2, _triangleA.v0) };
 
-		const Vec3 baB = sub(_triangleB.v1, _triangleB.v0);
-		const Vec3 cbB = sub(_triangleB.v2, _triangleB.v1);
-		const Vec3 acB = sub(_triangleB.v0, _triangleB.v2);
-
-		return overlap(_triangleA, _triangleB, cross(baA, cbA) )
-			&& overlap(_triangleA, _triangleB, cross(baB, cbB) )
-			&& overlap(_triangleA, _triangleB, cross(baB, baA) )
-			&& overlap(_triangleA, _triangleB, cross(baB, cbA) )
-			&& overlap(_triangleA, _triangleB, cross(baB, acA) )
-			&& overlap(_triangleA, _triangleB, cross(cbB, baA) )
-			&& overlap(_triangleA, _triangleB, cross(cbB, cbA) )
-			&& overlap(_triangleA, _triangleB, cross(cbB, acA) )
-			&& overlap(_triangleA, _triangleB, cross(acB, baA) )
-			&& overlap(_triangleA, _triangleB, cross(acB, cbA) )
-			&& overlap(_triangleA, _triangleB, cross(acB, acA) )
-			;
-	}
-
-	template<typename Ty>
-	bool overlap(const Triangle& _triangle, const Ty& _ty)
-	{
-		Plane plane(InitNone);
-		calcPlane(plane, _triangle);
-
-		plane.normal = neg(plane.normal);
-		plane.dist   = -plane.dist;
-
-		const LineSegment line =
+		const auto separates = [&](const Vec3& _axis)
 		{
-			_ty.pos,
-			_ty.end,
+			const float a1 = dot(_axis, va[1]);
+			const float a2 = dot(_axis, va[2]);
+			const float b0 = dot(_axis, vb[0]);
+			const float b1 = dot(_axis, vb[1]);
+			const float b2 = dot(_axis, vb[2]);
+
+			return min(0.0f, a1, a2) > max(b0, b1, b2)
+				|| max(0.0f, a1, a2) < min(b0, b1, b2)
+				;
 		};
 
-		Hit hit;
-		if (intersect(line, plane, &hit) )
-		{
-			return true;
-		}
+		const Vec3 edgeA[] = { va[1], sub(va[2], va[1]), va[2] };
+		const Vec3 edgeB[] = { sub(vb[1], vb[0]), sub(vb[2], vb[1]), sub(vb[0], vb[2]) };
 
-		const Vec3 nearest = abs(distance(plane, line.pos) ) <= abs(distance(plane, line.end) )
-			? line.pos
-			: line.end
-			;
+		const Vec3 normalA = cross(edgeA[0], edgeA[1]);
+		const Vec3 normalB = cross(edgeB[0], edgeB[1]);
 
-		const Vec3 pos = closestPoint(plane, nearest);
-		const Vec3 uvw = barycentric(_triangle, pos);
-
-		const float nr = -_ty.radius;
-
-		if (uvw.x >= nr
-		&&  uvw.y >= nr
-		&&  uvw.z >= nr)
-		{
-			return true;
-		}
-
-		const LineSegment ab = LineSegment{_triangle.v0, _triangle.v1};
-		const LineSegment bc = LineSegment{_triangle.v1, _triangle.v2};
-		const LineSegment ca = LineSegment{_triangle.v2, _triangle.v0};
-
-		float ta0 = 0.0f, tb0 = 0.0f;
-		const bool i0 = intersect(ta0, tb0, ab, line);
-
-		float ta1, tb1;
-		const bool i1 = intersect(ta1, tb1, bc, line);
-
-		float ta2, tb2;
-		const bool i2 = intersect(ta2, tb2, ca, line);
-
-		if (!i0
-		||  !i1
-		||  !i2)
+		if (separates(normalA)
+		||  separates(normalB) )
 		{
 			return false;
 		}
 
-		ta0 = clamp(ta0, 0.0f, 1.0f);
-		ta1 = clamp(ta1, 0.0f, 1.0f);
-		ta2 = clamp(ta2, 0.0f, 1.0f);
-		tb0 = clamp(tb0, 0.0f, 1.0f);
-		tb1 = clamp(tb1, 0.0f, 1.0f);
-		tb2 = clamp(tb2, 0.0f, 1.0f);
+		const float lenSqA = dot(normalA, normalA);
+		const float lenSqB = dot(normalB, normalB);
+		const Vec3  line   = cross(normalA, normalB);
+		const float lineSq = dot(line, line);
 
-		const Vec3 pa0 = getPointAt(ab, ta0);
-		const Vec3 pa1 = getPointAt(bc, ta1);
-		const Vec3 pa2 = getPointAt(ca, ta2);
-
-		const Vec3 pb0 = getPointAt(line, tb0);
-		const Vec3 pb1 = getPointAt(line, tb1);
-		const Vec3 pb2 = getPointAt(line, tb2);
-
-		const float d0 = distanceSq(pa0, pb0);
-		const float d1 = distanceSq(pa1, pb1);
-		const float d2 = distanceSq(pa2, pb2);
-
-		if (d0 <= d1
-		&&  d0 <= d2)
+		if (lineSq <= 1.0e-6f*lenSqA*lenSqB)
 		{
-			return overlap(_ty, pa0);
-		}
+			const Vec3 normal = lenSqA > lenSqB ? normalA : normalB;
 
-		if (d1 <= d2)
-		{
-			return overlap(_ty, pa1);
-		}
+			for (uint32_t ii = 0; ii < 3; ++ii)
+			{
+				if (separates(cross(normal, edgeA[ii]) )
+				||  separates(cross(normal, edgeB[ii]) ) )
+				{
+					return false;
+				}
+			}
 
-		return overlap(_ty, pa2);
-	}
+			if (0.0f == max(lenSqA, lenSqB) )
+			{
+				return overlapLines(_triangleA, _triangleB);
+			}
 
-	bool overlap(const Triangle& _triangle, const Cylinder& _cylinder)
-	{
-		return overlap<Cylinder>(_triangle, _cylinder);
-	}
-
-	bool overlap(const Triangle& _triangle, const Capsule& _capsule)
-	{
-		return overlap<Capsule>(_triangle, _capsule);
-	}
-
-	bool overlap(const Triangle& _triangle, const Cone& _cone)
-	{
-		if (overlap(_cone, _triangle.v0)
-		||  overlap(_cone, _triangle.v1)
-		||  overlap(_cone, _triangle.v2) )
-		{
-			return true;
-		}
-
-		const LineSegment axis = { _cone.pos, _cone.end };
-		const LineSegment edges[3] =
-		{
-			{ _triangle.v0, _triangle.v1 },
-			{ _triangle.v1, _triangle.v2 },
-			{ _triangle.v2, _triangle.v0 },
-		};
-
-		for (uint32_t ii = 0; ii < 3; ++ii)
-		{
-			float sa, sb;
-			closestPoint(edges[ii], axis, sa, sb);
-
-			const Vec3 pa = getPointAt(edges[ii], sa);
-			if (overlap(_cone, pa) )
+			if (0.0f < min(lenSqA, lenSqB)
+			&&  lineSq <= 1.0e-10f*lenSqA*lenSqB)
 			{
 				return true;
 			}
 		}
 
-		const Vec3 cp = closestPoint(_triangle, _cone.pos);
-
-		if (overlap(_cone, cp) )
+		for (const Vec3& ea : edgeA)
 		{
-			return true;
+			for (const Vec3& eb : edgeB)
+			{
+				if (separates(cross(ea, eb) ) )
+				{
+					return false;
+				}
+			}
 		}
 
-		const Vec3 ce = closestPoint(_triangle, _cone.end);
-		if (overlap(_cone, ce) )
-		{
-			return true;
-		}
-
-		return false;
+		return true;
 	}
 
-	bool overlap(const Triangle& _triangle, const Disk& _disk)
+	bool overlap(const Triangle& _triangle, const Cylinder& _cylinder)
 	{
-		if (!overlap(_triangle, Sphere{_disk.center, _disk.radius}) )
+		if (isApart(_triangle, _cylinder) )
 		{
 			return false;
 		}
 
-		Plane plane(InitNone);
-		calcPlane(plane, _disk.normal, _disk.center);
+		const Vec3 pos = closestPoint(getAxis(_cylinder), _triangle.v0);
 
-		return overlap(_triangle, plane);
+		return findCommonPoint(_triangle, _cylinder, pos)
+			|| overlapConvex(_triangle, _cylinder, closestPoint(_triangle, pos), pos)
+			;
+	}
+
+	bool overlap(const Triangle& _triangle, const Capsule& _capsule)
+	{
+		Aabb aabb;
+		toAabb(aabb, _triangle);
+		aabbExpand(aabb, _capsule.radius);
+
+		if (!overlap(aabb, Aabb{ min(_capsule.pos, _capsule.end), max(_capsule.pos, _capsule.end) }) )
+		{
+			return false;
+		}
+
+		const LineSegment axis     = getAxis(_capsule);
+		const float       radiusSq = square(_capsule.radius);
+
+		const Vec3  e01    = sub(_triangle.v1, _triangle.v0);
+		const Vec3  e02    = sub(_triangle.v2, _triangle.v0);
+		const Vec3  normal = cross(e01, e02);
+		const float lenSq  = dot(normal, normal);
+		const float d0     = dot(normal, sub(axis.pos, _triangle.v0) );
+		const float d1     = dot(normal, sub(axis.end, _triangle.v0) );
+
+		if (0.0f < d0*d1
+		&&  min(square(d0), square(d1) ) > radiusSq*lenSq
+		&&  lenSq > 1.0e-8f*dot(e01, e01)*dot(e02, e02) )
+		{
+			return false;
+		}
+
+		const Vec3  middle = getPointAt(axis, clamp(divSafe(d0, d0 - d1), 0.0f, 1.0f) );
+
+		return distanceSq(middle,   closestPoint(_triangle, middle)   ) <= radiusSq
+			|| distanceSq(axis.pos, closestPoint(_triangle, axis.pos) ) <= radiusSq
+			|| distanceSq(axis.end, closestPoint(_triangle, axis.end) ) <= radiusSq
+			|| distanceSq(axis, { _triangle.v0, _triangle.v1 }) <= radiusSq
+			|| distanceSq(axis, { _triangle.v1, _triangle.v2 }) <= radiusSq
+			|| distanceSq(axis, { _triangle.v2, _triangle.v0 }) <= radiusSq
+			;
+	}
+
+	bool overlap(const Triangle& _triangle, const Cone& _cone)
+	{
+		if (isApart(_triangle, _cone) )
+		{
+			return false;
+		}
+
+		const Vec3 pos = closestPoint(getAxis(_cone), _triangle.v0);
+
+		return findCommonPoint(_triangle, _cone, pos)
+			|| overlapConvex(_triangle, _cone, closestPoint(_triangle, pos), pos)
+			;
+	}
+
+	bool overlap(const Triangle& _triangle, const Disk& _disk)
+	{
+		const Vec3 va = sub(_triangle.v0, _disk.center);
+		const Vec3 vb = sub(_triangle.v1, _disk.center);
+		const Vec3 vc = sub(_triangle.v2, _disk.center);
+
+		const float da = dot(_disk.normal, va);
+		const float db = dot(_disk.normal, vb);
+		const float dc = dot(_disk.normal, vc);
+
+		if (0.0f < min(da, db, dc)
+		||  0.0f > max(da, db, dc) )
+		{
+			return false;
+		}
+
+		const float radiusSq = square(_disk.radius);
+
+		if (max(abs(da), abs(db), abs(dc) ) <= _disk.radius*1.0e-5f)
+		{
+			return distanceSq(closestPoint(_triangle, _disk.center), _disk.center) <= radiusSq;
+		}
+
+		const bool below = 0.0f > min(da, db, dc);
+		const bool sa    = below ? 0.0f > da : 0.0f >= da;
+		const bool sb    = below ? 0.0f > db : 0.0f >= db;
+		const bool sc    = below ? 0.0f > dc : 0.0f >= dc;
+
+		const Vec3* v0 = &va;
+		const Vec3* v1 = &vb;
+		const Vec3* v2 = &vc;
+		float d0 = da;
+		float d1 = db;
+		float d2 = dc;
+
+		if (sa == sc)
+		{
+			v0 = &vb; v1 = &vc; v2 = &va;
+			d0 =  db; d1 =  dc; d2 =  da;
+		}
+		else if (sa == sb)
+		{
+			v0 = &vc; v1 = &va; v2 = &vb;
+			d0 =  dc; d1 =  da; d2 =  db;
+		}
+
+		const LineSegment cut =
+		{
+			lerp(*v0, *v1, clamp(divSafe(d0, d0 - d1), 0.0f, 1.0f) ),
+			lerp(*v0, *v2, clamp(divSafe(d0, d0 - d2), 0.0f, 1.0f) ),
+		};
+
+		const Vec3 pos = closestPoint(cut, Vec3(0.0f) );
+		return dot(pos, pos) <= radiusSq;
 	}
 
 	bool overlap(const Triangle& _triangle, const Obb& _obb)
 	{
-		const Srt srt = toSrt(_obb.mtx);
-
-		Aabb aabb;
-		toAabb(aabb, srt.scale);
-
-		const Quaternion invRotation = conjugate(srt.rotation);
-
-		const Triangle triangle =
-		{
-			mul(sub(_triangle.v0, srt.translation), invRotation),
-			mul(sub(_triangle.v1, srt.translation), invRotation),
-			mul(sub(_triangle.v2, srt.translation), invRotation),
-		};
-
-		return overlap(triangle, aabb);
+		return overlapBox(_obb, _triangle);
 	}
 
 } // namespace bx
