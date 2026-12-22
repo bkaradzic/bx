@@ -984,9 +984,10 @@ TEST_CASE("StringPool trim while interning", "[string]")
 		threads[ii].shutdown();
 	}
 
+	numFreed += pool.trim();
+
 	REQUIRE(0 == data.m_numFailed);
 	REQUIRE(0 < numFreed);
-	pool.trim();
 	REQUIRE(0 == pool.getZeroCount() );
 	REQUIRE(1 == pool.getCount() );
 }
