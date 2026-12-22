@@ -1959,6 +1959,43 @@ TEST_CASE("quaternion", "[math][quaternion]")
 	}
 }
 
+TEST_CASE("quaternion euler", "[math]")
+{
+	const auto check = [](const bx::Quaternion& _quat)
+	{
+		const bx::Vec3 euler = bx::toEuler(_quat);
+		CAPTURE(_quat.x, _quat.y, _quat.z, _quat.w, euler.x, euler.y, euler.z);
+		REQUIRE(bx::abs(bx::dot(_quat, bx::fromEuler(euler) ) ) > 0.99999f);
+	};
+
+	for (int32_t xx = -11; xx <= 12; ++xx)
+	{
+		for (int32_t yy = -6; yy <= 6; ++yy)
+		{
+			for (int32_t zz = -11; zz <= 12; ++zz)
+			{
+				const bx::Vec3 euler = bx::mul(bx::Vec3(float(xx), float(yy), float(zz) ), bx::toRad(15.0f) );
+				const bx::Quaternion quat = bx::fromEuler(euler);
+				check(quat);
+
+				if (12 != xx
+				&&  12 != zz
+				&&   6 != bx::abs(yy) )
+				{
+					REQUIRE(bx::isEqual(bx::toEuler(quat), euler, 0.001f) );
+				}
+			}
+		}
+	}
+
+	bx::RngMwc rng;
+
+	for (uint32_t ii = 0; ii < 10000; ++ii)
+	{
+		check(bx::normalize(bx::Quaternion(bx::frndh(&rng), bx::frndh(&rng), bx::frndh(&rng), bx::frndh(&rng) ) ) );
+	}
+}
+
 TEST_CASE("limits", "[math]")
 {
 	STATIC_REQUIRE(bx::LimitsT<int8_t>::min == INT8_MIN);
