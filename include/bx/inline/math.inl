@@ -2612,11 +2612,27 @@ BX_FP_PRECISE_END()
 		const float ysq = square(yy);
 		const float zsq = square(zz);
 
+		const float sx = 2.0f * (yy * zz + xx * ww);
+		const float cx = 1.0f - 2.0f * (xsq + ysq);
+		const float sy = 2.0f * (yy * ww - xx * zz);
+		const float cy = sqrt(square(sx) + square(cx) );
+
+		// Gimbal lock, X and Z rotate about the same axis.
+		if (0.0005f > cy)
+		{
+			return
+			{
+				0.0f,
+				atan2(sy, cy),
+				atan2(2.0f * (zz * ww - xx * yy), 1.0f - 2.0f * (xsq + zsq) ),
+			};
+		}
+
 		return
 		{
-			atan2(2.0f * (xx * ww - yy * zz), 1.0f - 2.0f * (xsq + zsq) ),
-			atan2(2.0f * (yy * ww + xx * zz), 1.0f - 2.0f * (ysq + zsq) ),
-			asin( 2.0f * (xx * yy + zz * ww) ),
+			atan2(sx, cx),
+			atan2(sy, cy),
+			atan2(2.0f * (xx * yy + zz * ww), 1.0f - 2.0f * (ysq + zsq) ),
 		};
 	}
 
