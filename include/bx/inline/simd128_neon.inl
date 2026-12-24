@@ -34,8 +34,8 @@ namespace bx
 #	define BX_SIMD_SHUFFLE_A(_a,  _i0, _i1, _i2, _i3)     simd128_neon_shuffle<_i0, _i1, _i2, _i3>(_a, _a)
 #	define BX_SIMD_SHUFFLE_AB(_a, _b, _i0, _i1, _i2, _i3) simd128_neon_shuffle<_i0, _i1, _i2, _i3>(_a, _b)
 #else
-#	define BX_SIMD_SHUFFLE_A(_a,  _i0, _i1, _i2, _i3)     __builtin_shuffle(_a, (uint32x4_t){ _i0, _i1, _i2, _i3 })
-#	define BX_SIMD_SHUFFLE_AB(_a, _b, _i0, _i1, _i2, _i3) __builtin_shuffle(_a, _b, (uint32x4_t){ _i0, _i1, _i2, _i3 })
+#	define BX_SIMD_SHUFFLE_A(_a,  _i0, _i1, _i2, _i3)     __builtin_shuffle(_a, uint32x4_t{ _i0, _i1, _i2, _i3 })
+#	define BX_SIMD_SHUFFLE_AB(_a, _b, _i0, _i1, _i2, _i3) __builtin_shuffle(_a, _b, uint32x4_t{ _i0, _i1, _i2, _i3 })
 #endif
 
 #define ELEMx 0
