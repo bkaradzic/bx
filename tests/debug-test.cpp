@@ -124,6 +124,29 @@ TEST_CASE("getCallStackFast", "[debug]")
 	}
 }
 
+TEST_CASE("setCallStackBounds", "[debug]")
+{
+	if constexpr (BX_ENABLED(BX_PLATFORM_OSX && BX_ARCH_64BIT) )
+	{
+		uintptr_t stack[bx::kMaxCallStackFrames];
+		const uint32_t num = bx::getCallStackFast(0, BX_COUNTOF(stack), stack);
+		REQUIRE(0 < num);
+
+		static uint8_t s_other[256];
+		bx::setCallStackBounds(uintptr_t(s_other), uintptr_t(s_other) + sizeof(s_other) );
+		REQUIRE(0 == bx::getCallStackFast(0, BX_COUNTOF(stack), stack) );
+
+		const uintptr_t here = uintptr_t(BX_STACK_FRAME_ADDRESS() );
+		bx::setCallStackBounds(here - (16<<10), here + (16<<10) );
+		const uint32_t numInBounds = bx::getCallStackFast(0, BX_COUNTOF(stack), stack);
+		REQUIRE(0 < numInBounds);
+		REQUIRE(num >= numInBounds);
+
+		bx::setCallStackBounds(0, 0);
+		REQUIRE(num == bx::getCallStackFast(0, BX_COUNTOF(stack), stack) );
+	}
+}
+
 TEST_CASE("getCallStackExact", "[debug]")
 {
 	uintptr_t stack[bx::kMaxCallStackFrames];

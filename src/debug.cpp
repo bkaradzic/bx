@@ -454,8 +454,15 @@ namespace bx
 		uintptr_t high;
 	};
 
+	static BX_THREAD_LOCAL StackBounds s_callStackBounds;
+
 	static StackBounds getThreadStackBounds()
 	{
+		if (0 != s_callStackBounds.high)
+		{
+			return s_callStackBounds;
+		}
+
 		static BX_THREAD_LOCAL StackBounds s_bounds;
 		static BX_THREAD_LOCAL bool        s_valid;
 
@@ -487,6 +494,16 @@ namespace bx
 		return s_bounds;
 	}
 #endif // (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+
+	void setCallStackBounds(uintptr_t _low, uintptr_t _high)
+	{
+#if (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+		s_callStackBounds.low  = _low;
+		s_callStackBounds.high = _high;
+#else
+		BX_UNUSED(_low, _high);
+#endif // (BX_PLATFORM_ANDROID || BX_PLATFORM_LINUX || BX_PLATFORM_OSX) && BX_ARCH_64BIT
+	}
 
 	inline const uintptr_t* nextStackFrame(const uintptr_t* _stackFrame, uintptr_t _stackHigh)
 	{

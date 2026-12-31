@@ -89,6 +89,15 @@ namespace bx
 	///
 	uint32_t getCallStackExact(uint32_t _skip, uint32_t _max, uintptr_t* _outStack);
 
+	/// Set bounds of stack calling thread is running on. Thread that switches to stack other
+	/// than its own (fiber, coroutine) has to set it for `getCallStackFast` to capture callstack
+	/// there, and reset it when it switches back.
+	///
+	/// @param[in] _low Lowest address of stack, 0 for thread's own stack.
+	/// @param[in] _high Address past the end of stack, 0 for thread's own stack.
+	///
+	void setCallStackBounds(uintptr_t _low, uintptr_t _high);
+
 	/// Called by `resolveCallstack` for each frame, in order.
 	///
 	/// @param[in] _userData User data.
