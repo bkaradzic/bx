@@ -259,6 +259,7 @@ namespace bx
 		void*    allocClass(Heap* _heap, uint32_t _classIdx);
 		void*    allocClassSlow(Heap* _heap, uint32_t _classIdx);
 		void*    allocSpanBlockFirst(size_t _size, size_t _alignment);
+		static bool expandSpanBlock(void* _ptr, size_t _size);
 		static void freeSpanBlock(void* _ptr);
 		static void freeClassSlow(Heap* _heap, uint32_t _classIdx);
 		static void freeNoHeap(void* _ptr, uint32_t _classIdx);

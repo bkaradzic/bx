@@ -8,6 +8,7 @@
 #include <bx/allocator.h>
 #include <bx/allocators.h>
 #include <bx/heap.h>
+#include <bx/sort.h>
 
 struct MockNonFreeingAllocator : public bx::AllocatorI
 {
@@ -219,3 +220,63 @@ TEST_CASE("Heap blocks whose size isn't a power of two", "[heap]")
 
 	bx::heapThreadTrim();
 }
+
+#if BX_CONFIG_MEMORY_TRACKING
+TEST_CASE("Heap block grown in place tracked at its new size", "[heap]")
+{
+	if (BX_SANITIZER_ADDRESS)
+	{
+		SKIP("Heap::Crt grows no block in place.");
+	}
+
+	const size_t before = bx::getMemoryLocation(0).bytesAllocated;
+
+	uintptr_t ptrs[8];
+
+	for (uint32_t ii = 0; ii < BX_COUNTOF(ptrs); ++ii)
+	{
+		ptrs[ii] = uintptr_t(bx::malloc(200000) );
+		REQUIRE(0 != ptrs[ii]);
+	}
+
+	bx::quickSort(ptrs, BX_COUNTOF(ptrs) );
+
+	for (uint32_t ii = 1; ii < BX_COUNTOF(ptrs); ii += 2)
+	{
+		bx::free( (void*)ptrs[ii]);
+		ptrs[ii] = 0;
+	}
+
+	bool inPlace = false;
+
+	for (uint32_t ii = 0; ii < BX_COUNTOF(ptrs) && !inPlace; ii += 2)
+	{
+		void* ptr = (void*)ptrs[ii];
+		const size_t first = bx::usableSize(ptr);
+		const size_t was   = bx::getMemoryLocation(0).bytesAllocated;
+
+		void* same = bx::realloc(ptr, first + 1);
+		const size_t grown   = bx::usableSize(same);
+		const size_t tracked = bx::getMemoryLocation(0).bytesAllocated - was;
+
+		ptrs[ii] = uintptr_t(same);
+		inPlace  = ptr == same;
+
+		if (inPlace)
+		{
+			REQUIRE(first < grown);
+			REQUIRE(grown - first == tracked);
+		}
+	}
+
+	for (uint32_t ii = 0; ii < BX_COUNTOF(ptrs); ii += 2)
+	{
+		bx::free( (void*)ptrs[ii]);
+	}
+
+	const size_t after = bx::getMemoryLocation(0).bytesAllocated;
+
+	REQUIRE(inPlace);
+	REQUIRE(before == after);
+}
+#endif // BX_CONFIG_MEMORY_TRACKING

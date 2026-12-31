@@ -1110,6 +1110,28 @@ namespace bx
 	{
 		BX_ASSERT(isSpanBlock(_ptr), "Pointer %p is not a span block.", _ptr);
 
+#if BX_CONFIG_MEMORY_TRACKING
+		const size_t oldSize = usableSize(_ptr);
+#endif // BX_CONFIG_MEMORY_TRACKING
+
+		if (!expandSpanBlock(_ptr, _size) )
+		{
+			return false;
+		}
+
+#if BX_CONFIG_MEMORY_TRACKING
+		Blk blk = toSegment(_ptr)->owner->allocator->blkOf(_ptr, AllocatorOp::Noop, Blk::kMinBlockAlignment);
+		internal::updateLocation(blk, oldSize);
+		blk.invalidate();
+#endif // BX_CONFIG_MEMORY_TRACKING
+
+		return true;
+	}
+
+	bool ThreadSpanAllocatorBase::expandSpanBlock(void* _ptr, size_t _size)
+	{
+		BX_ASSERT(isSpanBlock(_ptr), "Pointer %p is not a span block.", _ptr);
+
 		if (_size <= kMaxMediumSize
 		||  _size >  kMaxLargeSize)
 		{
@@ -1750,7 +1772,7 @@ namespace bx
 				const size_t alignment = max<size_t>(_alignment, _blk.getAlignment() );
 
 				if (isAligned(oldPtr, alignment)
-				&& (_size <= page->blockSize || expandSpan(oldPtr, _size) ) )
+				&& (_size <= page->blockSize || expandSpanBlock(oldPtr, _size) ) )
 				{
 					Blk blk  = blkOf(oldPtr, allocatorOp, alignment);
 					blk.size = _size;
