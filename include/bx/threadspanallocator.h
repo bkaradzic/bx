@@ -258,6 +258,7 @@ namespace bx
 
 		void*    allocSpanBlock(size_t _size, size_t _alignment);
 		void*    allocSpanBlockFirst(size_t _size, size_t _alignment);
+		static bool expandSpanBlock(void* _ptr, size_t _size);
 		void*    allocClass(Heap* _heap, uint32_t _classIdx);
 		void*    allocClassSlow(Heap* _heap, uint32_t _classIdx);
 		void*    takeFromPage(Heap* _heap, uint32_t _classIdx, Page* _page);
